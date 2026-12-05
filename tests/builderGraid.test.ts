@@ -414,6 +414,29 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
     );
     expect(prRes.updated.panelReady).toBe(true);
 
+    // 3e. Add a blank fascia panel above the cooktop via MCP add_blank_panel
+    const panelRes = parseText(
+      await registry.callTool('add_blank_panel', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        code: 'FP-CKT',
+        name: 'Cooktop Fascia Panel',
+        x: '12"',
+        y: '0"',
+        width: '36"',
+        depth: '24"',
+        height: '7.75"',
+        elevation: '26.75"',
+        rotation: 0,
+        wallId: 'wall-north',
+        surface: 'base',
+      })
+    );
+    expect(panelRes.added.type).toBe('filler_panel');
+    expect(panelRes.added.doors).toBe(0);
+    expect(panelRes.added.drawers).toBe(0);
+    expect(panelRes.added.elevation).toBeCloseTo(26.75, 2);
+
     // 4. Auto-generate MEP & analyze
     const mepRes = parseText(
       await registry.callTool('auto_generate_mep', {

@@ -83,6 +83,7 @@ export const ElementTypeSchema = z.enum([
   'peninsula_base',
   'countertop_slab',
   'floating_shelf',
+  'filler_panel',
   'end_panel',
   'refrigerator',
   'range',

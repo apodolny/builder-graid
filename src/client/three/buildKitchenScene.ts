@@ -5,6 +5,7 @@ import {
   getEffectiveWalls,
   getElementFootprint,
   getWallLength,
+  isBlankPanelElement,
   isCountertopOnlyElement,
   isFloatingShelfElement,
   resolveElementFaceConfig,
@@ -1337,12 +1338,46 @@ function buildElement3D(
     return finalize();
   }
 
-  // 3. Finished End Panel / Filler Panel (no doors, no toe-kick)
-  if (el.type === 'end_panel') {
-    const panelMat = resolveMat(bank.baseCabinet, bank.specs.baseCabinets);
+  // 3. Blank Filler / Fascia / End Panels (no doors, drawers, pulls, or protruding toe-kick)
+  if (isBlankPanelElement(el)) {
+    const surfaceDefaultMat =
+      el.category === 'island'
+        ? bank.islandCabinet
+        : el.category === 'upper_cabinet'
+          ? bank.upperCabinet
+          : el.category === 'tall_cabinet'
+            ? bank.tallCabinet
+            : bank.baseCabinet;
+    const surfaceFallbackSpec =
+      el.category === 'island'
+        ? bank.specs.island
+        : el.category === 'upper_cabinet'
+          ? bank.specs.upperCabinets
+          : el.category === 'tall_cabinet'
+            ? bank.specs.tallCabinets
+            : bank.specs.baseCabinets;
+    const panelMat = resolveMat(surfaceDefaultMat, surfaceFallbackSpec);
+
     const panel = makeBox(w, h, d, panelMat, bank.edgeLine, addEdges);
     panel.position.set(0, h / 2, 0);
     group.add(panel);
+
+    // For full-depth filler/fascia panels (e.g. cooktop apron, oven/microwave header at d=24"),
+    // add a flush 3/4" front overlay so the blank face aligns seamlessly with adjacent door/drawer fronts!
+    if (el.type === 'filler_panel' && el.depth > 2) {
+      const frontThick = 0.065;
+      const fascia = makeBox(
+        Math.max(0.05, w - 0.02),
+        Math.max(0.05, h - 0.02),
+        frontThick,
+        panelMat,
+        bank.edgeLine,
+        addEdges,
+        false
+      );
+      fascia.position.set(0, h / 2, d / 2 + frontThick / 2);
+      group.add(fascia);
+    }
     return finalize();
   }
 
@@ -1435,8 +1470,9 @@ function buildElement3D(
 
   // 7. Standalone Drop-In Cooktop (elevation > 12", no wood cabinet carcass!)
   if (el.type === 'cooktop' && el.elevation > 12) {
-    const chassis = makeBox(w * 0.94, Math.max(0.15, h - 0.05), d * 0.9, bank.darkGlass, bank.edgeLine, false, false);
-    chassis.position.set(0, (h - 0.05) / 2, 0);
+    // Recess under-counter chassis slightly inward so a front blank fascia panel conceals it cleanly
+    const chassis = makeBox(w * 0.9, Math.max(0.15, h - 0.05), d * 0.8, bank.darkGlass, bank.edgeLine, false, false);
+    chassis.position.set(0, (h - 0.05) / 2, -d * 0.06);
     group.add(chassis);
 
     // Flush ceramic glass surface sitting at counter height (36" or top of element)

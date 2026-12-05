@@ -480,12 +480,18 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     });
   }
 
-  // 5. Overlap / Collision Detection between base-level cabinets/appliances
+  // 5. Overlap / Collision Detection between base-level cabinets/appliances (checking 3D vertical overlap too)
   const collisions: string[] = [];
   for (let i = 0; i < floorEls.length; i++) {
     for (let j = i + 1; j < floorEls.length; j++) {
       const a = floorEls[i];
       const b = floorEls[j];
+      // Skip non-overlapping vertical stacks (e.g. drawer below microwave, plinth below wall oven, fascia panel above cooktop drawers)
+      const verticalOverlap =
+        a.elevation < b.elevation + b.height - 0.25 &&
+        b.elevation < a.elevation + a.height - 0.25;
+      if (!verticalOverlap) continue;
+      if (a.type === 'filler_panel' || b.type === 'filler_panel') continue;
       const fpA = getElementFootprint(a);
       const fpB = getElementFootprint(b);
       if (rectsOverlap(fpA, fpB, 0.75)) {

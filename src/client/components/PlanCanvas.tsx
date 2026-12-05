@@ -16,6 +16,7 @@ import {
   getEffectiveWalls,
   getElementFootprint,
   getOpeningWorldSegment,
+  isBlankPanelElement,
   listElevationTargets,
 } from '@shared/geometry';
 import type {
@@ -522,7 +523,8 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
                 el.category === 'upper_cabinet' ||
                 el.category === 'shelf' ||
                 el.category === 'countertop' ||
-                el.type === 'range_hood'
+                el.type === 'range_hood' ||
+                (isBlankPanelElement(el) && el.elevation >= 12)
               ) {
                 return null;
               }
@@ -694,13 +696,14 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               );
             })}
 
-          {/* Upper Cabinets, Floating Shelves & Range Hoods (dashed line architectural convention) */}
+          {/* Upper Cabinets, Floating Shelves, Elevated Blank Panels & Range Hoods */}
           {layers.upperCabinets &&
             option.elements.map((el) => {
               if (
                 el.category !== 'upper_cabinet' &&
                 el.category !== 'shelf' &&
-                el.type !== 'range_hood'
+                el.type !== 'range_hood' &&
+                !(isBlankPanelElement(el) && el.elevation >= 12)
               ) {
                 return null;
               }

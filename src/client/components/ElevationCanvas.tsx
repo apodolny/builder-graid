@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Grid2X2, MapPin, Square } from 'lucide-react';
 import {
   computeFrontSegments,
+  isBlankPanelElement,
   isCountertopOnlyElement,
   isFloatingShelfElement,
   listElevationTargets,
@@ -348,6 +349,44 @@ const SingleElevationSvg: React.FC<{
                 stroke={isSelected ? '#d97706' : '#334155'}
                 strokeWidth={isSelected ? 1.1 : 0.75}
               />
+            </g>
+          );
+        }
+
+        // Blank filler / fascia / end panel (clean finished surface, no doors/pulls/toe-kick)
+        if (isBlankPanelElement(el)) {
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={Math.max(1.2, rh)}
+                fill="#f8fafc"
+                stroke={isSelected ? '#d97706' : '#1e293b'}
+                strokeWidth={isSelected ? 1.2 : 0.7}
+              />
+              {rw >= 10 && rh >= 4 && (
+                <text
+                  x={rx + rw / 2}
+                  y={ry + rh / 2 + 1.2}
+                  textAnchor="middle"
+                  fontSize={Math.min(3.2, rh * 0.55)}
+                  fontFamily="ui-monospace, monospace"
+                  fill="#64748b"
+                  pointerEvents="none"
+                >
+                  {el.code}
+                </text>
+              )}
             </g>
           );
         }

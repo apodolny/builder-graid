@@ -707,6 +707,73 @@ export function createBuilderGraidMcpServer(
   );
 
   register(
+    'add_blank_panel',
+    'Add a blank finished cabinetry filler, fascia, apron, or surround panel to enclose gaps around appliances (cooktop apron, oven/microwave header, side fillers, or end panels) with no doors, drawers, pulls, or toe-kick.',
+    {
+      projectId: z.string().optional(),
+      optionId: z.string().optional(),
+      code: z.string().default('FP').describe('Short tag code, e.g. "FP-CKT", "FP-OVN", "FP-MW"'),
+      name: z.string().default('Blank Filler Panel'),
+      x: DimValueSchema,
+      y: DimValueSchema,
+      width: DimValueSchema,
+      depth: DimValueSchema.default(24).describe('Depth in inches (24" aligns flush with standard cabinets; 0.75" creates a thin front fascia strip)'),
+      height: DimValueSchema,
+      elevation: DimValueSchema.default(0).describe('Bottom height AFF (e.g. 26.75" for cooktop apron, 30" for microwave header)'),
+      rotation: RotationSchema.default(0),
+      wallId: z.string().optional(),
+      surface: z
+        .enum(['base', 'upper', 'tall', 'island'])
+        .default('base')
+        .describe('Which cabinetry material group this blank panel should match'),
+      panelType: z.enum(['filler_panel', 'end_panel']).default('filler_panel'),
+      material: MaterialSpecSchema.optional(),
+      notes: z.string().optional(),
+    },
+    (args) => {
+      const project = args.projectId ? store.getProject(args.projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${args.projectId}" not found.`);
+      const opt = getOptionOrThrow(project, args.optionId);
+      const u = project.meta.units;
+
+      const categoryMap = {
+        base: 'base_cabinet',
+        upper: 'upper_cabinet',
+        tall: 'tall_cabinet',
+        island: 'island',
+      } as const;
+
+      const el: KitchenElement = {
+        id: makeId('el'),
+        code: args.code,
+        name: args.name,
+        category: categoryMap[args.surface],
+        type: args.panelType,
+        x: resolveDim(args.x, u) ?? 0,
+        y: resolveDim(args.y, u) ?? 0,
+        width: resolveDim(args.width, u) ?? 36,
+        depth: resolveDim(args.depth, u) ?? 24,
+        height: resolveDim(args.height, u) ?? 6,
+        elevation: resolveDim(args.elevation, u) ?? 0,
+        rotation: args.rotation,
+        wallId: args.wallId,
+        doors: 0,
+        drawers: 0,
+        hingeSide: 'none',
+        countertop: false,
+        material: args.material,
+        notes: args.notes,
+        unitCost: 180,
+      };
+
+      opt.elements.push(el);
+      opt.updatedAt = new Date().toISOString();
+      store.saveProject(project, 'mcp', `MCP: Added blank panel ${el.code} to ${opt.name}`);
+      return jsonResult({ added: el, optionId: opt.id });
+    }
+  );
+
+  register(
     'update_element',
     'Modify an existing kitchen element (move, resize, rotate, change elevation, front doors/drawers, island backFace panel/cabinets/wainscoting/open_shelving, notes/cost/overhang).',
     {

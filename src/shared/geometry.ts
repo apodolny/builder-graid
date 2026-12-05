@@ -263,11 +263,16 @@ export interface ProjectedElevationElement {
   depthFromWall: number;
 }
 
+/** True if an element is a blank filler/fascia/end panel (no doors, drawers, or pulls). */
+export function isBlankPanelElement(el: KitchenElement): boolean {
+  return el.type === 'filler_panel' || el.type === 'end_panel';
+}
+
 export function resolveElementFaceConfig(
   el: KitchenElement,
   face: 'front' | 'back'
 ): EffectiveFaceConfig {
-  if (isCountertopOnlyElement(el) || isFloatingShelfElement(el) || el.type === 'end_panel') {
+  if (isCountertopOnlyElement(el) || isFloatingShelfElement(el) || isBlankPanelElement(el)) {
     return {
       style: 'plain_panel',
       doors: 0,

@@ -30,4 +30,40 @@ describe('3D countertop-only spans', () => {
       scene.dispose();
     }
   });
+
+  it('renders blank filler/fascia panels at exact elevation with flush front overlay and no toe-kick', () => {
+    const project = createStarterProject();
+    const option = project.options[0];
+    option.elements = [
+      KitchenElementSchema.parse({
+        id: 'cooktop-apron',
+        code: 'FP-CKT',
+        name: 'Cooktop Blank Fascia Panel',
+        category: 'base_cabinet',
+        type: 'filler_panel',
+        x: 48,
+        y: 0,
+        width: 42,
+        depth: 24,
+        height: 7.75,
+        elevation: 26.75,
+        rotation: 0,
+        doors: 0,
+        drawers: 0,
+        countertop: false,
+      }),
+    ];
+    const scene = buildKitchenScene(project, option, 'clay', 'daylight');
+    try {
+      const panel = scene.root.children.find((child) => child.userData.elementId === 'cooktop-apron')!;
+      const meshes = panel.children.filter((child) => child instanceof THREE.Mesh);
+      // Carcass + flush 3/4" front face overlay aligned with adjacent cabinet drawers
+      expect(meshes).toHaveLength(2);
+      const bounds = new THREE.Box3().setFromObject(panel);
+      expect(bounds.min.y / IN_TO_FT).toBeCloseTo(26.75, 2);
+      expect(bounds.max.y / IN_TO_FT).toBeCloseTo(34.5, 2);
+    } finally {
+      scene.dispose();
+    }
+  });
 });
