@@ -779,6 +779,44 @@ const SingleElevationSvg: React.FC<{
         strokeWidth={1.8}
       />
 
+      {/* Compass Left / Right Orientation Callouts */}
+      {!compact && data.target.orientation && (
+        <g pointerEvents="none">
+          <text
+            x={padLeft}
+            y={padTop - 6}
+            textAnchor="start"
+            fontSize={3.6}
+            fontFamily="ui-monospace, monospace"
+            fontWeight={700}
+            fill="#64748b"
+          >
+            ← {data.target.orientation.left.toUpperCase()}
+          </text>
+          <text
+            x={padLeft + wallW / 2}
+            y={padTop - 6}
+            textAnchor="middle"
+            fontSize={3.4}
+            fontFamily="ui-monospace, monospace"
+            fill="#94a3b8"
+          >
+            LOOKING {data.target.orientation.looking.toUpperCase()}
+          </text>
+          <text
+            x={padLeft + wallW}
+            y={padTop - 6}
+            textAnchor="end"
+            fontSize={3.6}
+            fontFamily="ui-monospace, monospace"
+            fontWeight={700}
+            fill="#64748b"
+          >
+            {data.target.orientation.right.toUpperCase()} →
+          </text>
+        </g>
+      )}
+
       {/* Horizontal Dimension Chains */}
       {!compact && (
         <g pointerEvents="none">
@@ -1032,6 +1070,9 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                 <span className="font-bold text-slate-900">
                   INTERIOR ELEVATION {activeData.target.code} —{' '}
                   {activeData.target.label.toUpperCase()}
+                  {activeData.target.orientation
+                    ? ` · LOOKING ${activeData.target.orientation.looking.toUpperCase()} (${activeData.target.orientation.left.toUpperCase()} ← → ${activeData.target.orientation.right.toUpperCase()})`
+                    : ''}
                 </span>
                 <span>
                   {formatArchDim(activeData.target.length, project.meta.units)} W ×{' '}

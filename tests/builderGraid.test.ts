@@ -95,6 +95,68 @@ describe('Starter Project, Elevations, NKBA Analysis & Diffs', () => {
     expect(back!.elements.some((e) => e.element.category === 'seating')).toBe(true);
   });
 
+  it('orients island work-side elevation from physical viewing direction (rotation=180 looks South: East on left, West on right)', () => {
+    const clonedOpt = structuredClone(optA);
+    const island = clonedOpt.elements.find((e) => e.category === 'island')!;
+    // Starter Option A island has rotation=180 (work side faces North -> viewer looks South)
+    expect(island.rotation).toBe(180);
+
+    // Place a microwave drawer on the WEST end and an oven on the EAST end of the island
+    clonedOpt.elements.push(
+      {
+        id: 'test-mw-west',
+        code: 'MW-W',
+        name: 'West Microwave Drawer',
+        category: 'appliance',
+        type: 'microwave_drawer',
+        x: island.x + 2,
+        y: island.y,
+        width: 24,
+        depth: 24,
+        height: 36,
+        elevation: 0,
+        rotation: 180,
+        doors: 0,
+        drawers: 1,
+        hingeSide: 'none',
+        countertop: false,
+      },
+      {
+        id: 'test-oven-east',
+        code: 'OVN-E',
+        name: 'East Island Oven',
+        category: 'appliance',
+        type: 'wall_oven',
+        x: island.x + island.width - 30,
+        y: island.y,
+        width: 30,
+        depth: 24,
+        height: 36,
+        elevation: 0,
+        rotation: 180,
+        doors: 1,
+        drawers: 0,
+        hingeSide: 'none',
+        countertop: false,
+      }
+    );
+
+    const front = projectWallElevation(project.room, clonedOpt, `island:${island.id}:front`)!;
+    expect(front.target.orientation).toEqual({ looking: 'South', left: 'East', right: 'West' });
+
+    const mwProj = front.elements.find((e) => e.element.id === 'test-mw-west')!;
+    const ovenProj = front.elements.find((e) => e.element.id === 'test-oven-east')!;
+
+    // Standing at cooktop looking South: East oven is on the LEFT, West microwave is on the RIGHT!
+    expect(ovenProj.x).toBeLessThan(mwProj.x);
+
+    // Seating side looks North: West is on the LEFT, East is on the RIGHT, and front-facing appliances are hidden
+    const back = projectWallElevation(project.room, clonedOpt, `island:${island.id}:back`)!;
+    expect(back.target.orientation).toEqual({ looking: 'North', left: 'West', right: 'East' });
+    expect(back.elements.some((e) => e.element.id === 'test-mw-west')).toBe(false);
+    expect(back.elements.some((e) => e.element.id === 'test-oven-east')).toBe(false);
+  });
+
   it('computes unequal drawer heights and door widths accurately', () => {
     // Shallow upper drawer (8") + deep pot-and-pan lower drawer (18") across 26.5" cooktop body
     const spans = computeFrontSegments(26.5, 2, [8, 18]);

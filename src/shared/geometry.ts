@@ -181,6 +181,12 @@ export interface ElevationViewTarget {
   wall?: Wall;
   islandElementId?: string;
   islandFace?: 'front' | 'back';
+  /** Physical viewing orientation for architectural clarity */
+  orientation?: {
+    looking: 'North' | 'East' | 'South' | 'West';
+    left: 'North' | 'East' | 'South' | 'West';
+    right: 'North' | 'East' | 'South' | 'West';
+  };
 }
 
 export interface EffectiveFaceConfig {
@@ -298,17 +304,41 @@ export interface WallElevationData {
 
 const CALLOUT_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
+function orientationFromFaceNormal(
+  dx: number,
+  dy: number
+): NonNullable<ElevationViewTarget['orientation']> {
+  // Outward face normal points toward viewer; viewer looks in (-dx, -dy)
+  if (dy > 0.5) return { looking: 'North', left: 'West', right: 'East' };
+  if (dy < -0.5) return { looking: 'South', left: 'East', right: 'West' };
+  if (dx < -0.5) return { looking: 'East', left: 'North', right: 'South' };
+  return { looking: 'West', left: 'South', right: 'North' };
+}
+
 export function listElevationTargets(room: RoomShell, option: DesignOption): ElevationViewTarget[] {
   const { walls } = getEffectiveWalls(room, option);
-  const targets: ElevationViewTarget[] = walls.map((wall, idx) => ({
-    id: wall.id,
-    code: CALLOUT_LETTERS[idx] ?? `W${idx + 1}`,
-    label: wall.label,
-    kind: 'wall',
-    length: getWallLength(wall),
-    ceilingHeight: wall.height || room.ceilingHeight,
-    wall,
-  }));
+  const targets: ElevationViewTarget[] = walls.map((wall, idx) => {
+    const orientation =
+      wall.side === 'north'
+        ? { looking: 'North' as const, left: 'West' as const, right: 'East' as const }
+        : wall.side === 'east'
+          ? { looking: 'East' as const, left: 'North' as const, right: 'South' as const }
+          : wall.side === 'south'
+            ? { looking: 'South' as const, left: 'East' as const, right: 'West' as const }
+            : wall.side === 'west'
+              ? { looking: 'West' as const, left: 'South' as const, right: 'North' as const }
+              : undefined;
+    return {
+      id: wall.id,
+      code: CALLOUT_LETTERS[idx] ?? `W${idx + 1}`,
+      label: wall.label,
+      kind: 'wall',
+      length: getWallLength(wall),
+      ceilingHeight: wall.height || room.ceilingHeight,
+      wall,
+      orientation,
+    };
+  });
 
   // Add front & back elevations for islands / peninsulas
   const islands = option.elements.filter(
@@ -316,6 +346,7 @@ export function listElevationTargets(room: RoomShell, option: DesignOption): Ele
   );
   islands.forEach((isl, idx) => {
     const codeBase = `I${idx + 1}`;
+    const fp = getElementFootprint(isl);
     targets.push({
       id: `island:${isl.id}:front`,
       code: `${codeBase}F`,
@@ -325,6 +356,7 @@ export function listElevationTargets(room: RoomShell, option: DesignOption): Ele
       ceilingHeight: room.ceilingHeight,
       islandElementId: isl.id,
       islandFace: 'front',
+      orientation: orientationFromFaceNormal(fp.frontDir.dx, fp.frontDir.dy),
     });
     targets.push({
       id: `island:${isl.id}:back`,
@@ -335,6 +367,7 @@ export function listElevationTargets(room: RoomShell, option: DesignOption): Ele
       ceilingHeight: room.ceilingHeight,
       islandElementId: isl.id,
       islandFace: 'back',
+      orientation: orientationFromFaceNormal(-fp.frontDir.dx, -fp.frontDir.dy),
     });
   });
 
@@ -510,7 +543,50 @@ function projectIslandElevation(
   const face: 'front' | 'back' = target.islandFace ?? 'front';
   const ohLeft = island.overhang?.left ?? 0;
   const ohRight = island.overhang?.right ?? 0;
-  const islandX = face === 'back' ? ohRight : ohLeft;
+  const islFp = getElementFootprint(island);
+
+  // Physical viewing geometry:
+  // `faceNormal` points outward from the viewed face toward the viewer.
+  // Viewer looks in `-faceNormal`, so viewer's LEFT->RIGHT vector in 2D plan (+X=East, +Y=South)
+  // is `rightVec = (faceNormal.dy, -faceNormal.dx)`.
+  const faceNormal =
+    face === 'front'
+      ? islFp.frontDir
+      : { dx: -islFp.frontDir.dx, dy: -islFp.frontDir.dy };
+  const rightVec = { dx: faceNormal.dy, dy: -faceNormal.dx };
+  const viewerLeftOverhang = face === 'front' ? ohLeft : ohRight;
+
+  // Helper: project a plan footprint onto viewer's left->right elevation axis [0 .. target.length]
+  const projectFootprintAlong = (fp: Rect): { along: number; span: number } => {
+    if (rightVec.dx > 0.5) {
+      // Looking North: West -> East (+X)
+      const startX = islFp.x - viewerLeftOverhang;
+      return { along: fp.x - startX, span: fp.w };
+    }
+    if (rightVec.dx < -0.5) {
+      // Looking South: East -> West (-X)
+      const startX = islFp.x + islFp.w + viewerLeftOverhang;
+      return { along: startX - (fp.x + fp.w), span: fp.w };
+    }
+    if (rightVec.dy > 0.5) {
+      // Looking East: North -> South (+Y)
+      const startY = islFp.y - viewerLeftOverhang;
+      return { along: fp.y - startY, span: fp.h };
+    }
+    // Looking West: South -> North (-Y)
+    const startY = islFp.y + islFp.h + viewerLeftOverhang;
+    return { along: startY - (fp.y + fp.h), span: fp.h };
+  };
+
+  const projectPointAlong = (px: number, py: number): number => {
+    if (rightVec.dx > 0.5) return px - (islFp.x - viewerLeftOverhang);
+    if (rightVec.dx < -0.5) return islFp.x + islFp.w + viewerLeftOverhang - px;
+    if (rightVec.dy > 0.5) return py - (islFp.y - viewerLeftOverhang);
+    return islFp.y + islFp.h + viewerLeftOverhang - py;
+  };
+
+  const islandProj = projectFootprintAlong(islFp);
+  const islandX = islandProj.along;
 
   const elements: ProjectedElevationElement[] = [
     {
@@ -526,8 +602,7 @@ function projectIslandElevation(
     },
   ];
 
-  // Include any appliances/sinks/stools located on or adjacent to this island
-  const islFp = getElementFootprint(island);
+  // Include any cabinets/appliances/sinks/stools located on or adjacent to this island
   const expandedIsl: Rect = {
     x: islFp.x - 18,
     y: islFp.y - 18,
@@ -541,19 +616,18 @@ function projectIslandElevation(
     const fp = getElementFootprint(el);
     if (!rectsOverlap(fp, expandedIsl, 0)) continue;
     if (face === 'front' && el.category === 'seating') continue;
-    // Show under-counter appliances only on the face they are oriented toward
-    if (el.category === 'appliance') {
+
+    // Show front-facing cabinets/appliances on Work Side, back-facing ones on Seating Side
+    if (
+      el.category === 'appliance' ||
+      el.category === 'base_cabinet' ||
+      el.category === 'corner_cabinet'
+    ) {
       if (face === 'front' && el.rotation === oppositeRot) continue;
-      if (face === 'back' && el.rotation !== oppositeRot) continue;
+      if (face === 'back' && el.rotation === island.rotation) continue;
     }
 
-    const horizontal = island.rotation === 0 || island.rotation === 180;
-    const rawAlong = horizontal
-      ? fp.x - islFp.x + ohLeft
-      : fp.y - islFp.y + ohLeft;
-    const span = horizontal ? fp.w : fp.h;
-    const along = face === 'back' ? target.length - (rawAlong + span) : rawAlong;
-
+    const { along, span } = projectFootprintAlong(fp);
     elements.push({
       element: el,
       x: Math.max(0, Math.min(target.length - span, along)),
@@ -573,9 +647,7 @@ function projectIslandElevation(
     const insideX = m.x >= expandedIsl.x && m.x <= expandedIsl.x + expandedIsl.w;
     const insideY = m.y >= expandedIsl.y && m.y <= expandedIsl.y + expandedIsl.h;
     if (insideX && insideY) {
-      const horizontal = island.rotation === 0 || island.rotation === 180;
-      const rawAlong = horizontal ? m.x - islFp.x + ohLeft : m.y - islFp.y + ohLeft;
-      const along = face === 'back' ? target.length - rawAlong : rawAlong;
+      const along = projectPointAlong(m.x, m.y);
       mep.push({ item: m, x: Math.max(0, Math.min(target.length, along)), y: m.elevation });
     }
   }
