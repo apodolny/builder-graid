@@ -1,0 +1,355 @@
+import { z } from 'zod';
+
+export const UnitSystemSchema = z.enum(['imperial', 'metric']);
+export type UnitSystem = z.infer<typeof UnitSystemSchema>;
+
+export const RotationSchema = z.union([
+  z.literal(0),
+  z.literal(90),
+  z.literal(180),
+  z.literal(270),
+]);
+export type Rotation = z.infer<typeof RotationSchema>;
+
+export const WallSideSchema = z.enum(['north', 'east', 'south', 'west', 'interior']);
+export type WallSide = z.infer<typeof WallSideSchema>;
+
+export const WallSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  side: WallSideSchema,
+  x1: z.number(),
+  y1: z.number(),
+  x2: z.number(),
+  y2: z.number(),
+  thickness: z.number().positive().default(4.5),
+  height: z.number().positive().default(96),
+  structural: z.boolean().default(true),
+  exterior: z.boolean().default(false),
+});
+export type Wall = z.infer<typeof WallSchema>;
+
+export const OpeningTypeSchema = z.enum(['door', 'window', 'cased_opening']);
+export type OpeningType = z.infer<typeof OpeningTypeSchema>;
+
+export const SwingDirectionSchema = z.enum([
+  'in-left',
+  'in-right',
+  'out-left',
+  'out-right',
+  'none',
+]);
+export type SwingDirection = z.infer<typeof SwingDirectionSchema>;
+
+export const OpeningSchema = z.object({
+  id: z.string().min(1),
+  wallId: z.string().min(1),
+  type: OpeningTypeSchema,
+  label: z.string().default(''),
+  offset: z.number().min(0), // Distance along wall from (x1,y1) to start of opening
+  width: z.number().positive(),
+  height: z.number().positive(),
+  sillHeight: z.number().min(0).default(0), // 0 for doors, e.g. 42 for kitchen window
+  swingDirection: SwingDirectionSchema.default('none'),
+});
+export type Opening = z.infer<typeof OpeningSchema>;
+
+export const ElementCategorySchema = z.enum([
+  'base_cabinet',
+  'upper_cabinet',
+  'tall_cabinet',
+  'corner_cabinet',
+  'island',
+  'appliance',
+  'fixture',
+  'seating',
+]);
+export type ElementCategory = z.infer<typeof ElementCategorySchema>;
+
+export const ElementTypeSchema = z.enum([
+  'base',
+  'drawer_base',
+  'sink_base',
+  'lazy_susan',
+  'blind_corner',
+  'upper',
+  'upper_microwave',
+  'pantry',
+  'oven_tall',
+  'fridge_enclosure',
+  'island_base',
+  'peninsula_base',
+  'refrigerator',
+  'range',
+  'cooktop',
+  'wall_oven',
+  'dishwasher',
+  'range_hood',
+  'microwave_drawer',
+  'wine_cooler',
+  'sink',
+  'bar_stool',
+]);
+export type ElementType = z.infer<typeof ElementTypeSchema>;
+
+export const OverhangSchema = z.object({
+  front: z.number().min(0).default(1.5),
+  back: z.number().min(0).default(0),
+  left: z.number().min(0).default(0),
+  right: z.number().min(0).default(0),
+});
+export type Overhang = z.infer<typeof OverhangSchema>;
+
+export const BackFaceStyleSchema = z.enum([
+  'plain_panel',
+  'wainscoting',
+  'cabinets',
+  'open_shelving',
+]);
+export type BackFaceStyle = z.infer<typeof BackFaceStyleSchema>;
+
+export const BackFaceSchema = z.object({
+  style: BackFaceStyleSchema.default('plain_panel'),
+  doors: z.number().int().min(0).max(6).default(0),
+  drawers: z.number().int().min(0).max(6).default(0),
+  hingeSide: z.enum(['left', 'right', 'both', 'none']).default('none'),
+  /** Optional explicit drawer front heights from top to bottom (canonical inches or proportional weights) */
+  drawerHeights: z.array(z.number().positive()).max(6).optional(),
+  /** Optional explicit door front widths from left to right (canonical inches or proportional weights) */
+  doorWidths: z.array(z.number().positive()).max(6).optional(),
+  panels: z.number().int().min(1).max(6).optional(),
+  notes: z.string().optional(),
+});
+export type BackFace = z.infer<typeof BackFaceSchema>;
+
+export const KitchenElementSchema = z.object({
+  id: z.string().min(1),
+  code: z.string().min(1),
+  name: z.string().min(1),
+  category: ElementCategorySchema,
+  type: ElementTypeSchema,
+  /** Top-left X of axis-aligned footprint in floor plan (inches) */
+  x: z.number(),
+  /** Top-left Y of axis-aligned footprint in floor plan (inches) */
+  y: z.number(),
+  /** Front-face width in inches */
+  width: z.number().positive(),
+  /** Front-to-back depth in inches */
+  depth: z.number().positive(),
+  /** Vertical height in inches */
+  height: z.number().positive(),
+  /** Bottom elevation Above Finished Floor (AFF) in inches */
+  elevation: z.number().min(0).default(0),
+  /** Facing direction: 0=South, 90=West, 180=North, 270=East */
+  rotation: RotationSchema.default(0),
+  wallId: z.string().optional(),
+  doors: z.number().int().min(0).max(6).default(0),
+  drawers: z.number().int().min(0).max(6).default(0),
+  hingeSide: z.enum(['left', 'right', 'both', 'none']).default('none'),
+  /** Optional explicit drawer front heights from top to bottom (canonical inches or proportional weights) */
+  drawerHeights: z.array(z.number().positive()).max(6).optional(),
+  /** Optional explicit door front widths from left to right (canonical inches or proportional weights) */
+  doorWidths: z.array(z.number().positive()).max(6).optional(),
+  countertop: z.boolean().default(false),
+  overhang: OverhangSchema.optional(),
+  /** Independent back/seating-side elevation specification (e.g. for islands & peninsulas) */
+  backFace: BackFaceSchema.optional(),
+  finish: z.string().optional(),
+  notes: z.string().optional(),
+  unitCost: z.number().min(0).optional(),
+});
+export type KitchenElement = z.infer<typeof KitchenElementSchema>;
+
+export const MepCategorySchema = z.enum([
+  'electrical',
+  'lighting',
+  'plumbing',
+  'gas',
+  'ventilation',
+]);
+export type MepCategory = z.infer<typeof MepCategorySchema>;
+
+export const MepTypeSchema = z.enum([
+  'gfci_outlet',
+  'outlet_120v',
+  'outlet_240v',
+  'dedicated_circuit',
+  'switch',
+  'recessed_light',
+  'pendant_light',
+  'under_cabinet_light',
+  'water_supply',
+  'drain_stack',
+  'ice_maker',
+  'gas_stub',
+  'exhaust_duct',
+]);
+export type MepType = z.infer<typeof MepTypeSchema>;
+
+export const MepItemSchema = z.object({
+  id: z.string().min(1),
+  category: MepCategorySchema,
+  type: MepTypeSchema,
+  label: z.string().min(1),
+  x: z.number(),
+  y: z.number(),
+  /** Mounting height AFF in inches (e.g. 44" for countertop GFCI, 96" for ceiling can) */
+  elevation: z.number().min(0).default(44),
+  wallId: z.string().optional(),
+  circuit: z.string().optional(),
+  voltage: z.number().optional(),
+  amperage: z.number().optional(),
+  switchGroup: z.string().optional(),
+  notes: z.string().optional(),
+});
+export type MepItem = z.infer<typeof MepItemSchema>;
+
+export const AnnotationCategorySchema = z.enum([
+  'design',
+  'code',
+  'mep',
+  'cost',
+  'question',
+]);
+export type AnnotationCategory = z.infer<typeof AnnotationCategorySchema>;
+
+export const AnnotationReplySchema = z.object({
+  id: z.string().min(1),
+  author: z.enum(['user', 'agent']),
+  body: z.string().min(1),
+  createdAt: z.string(),
+});
+export type AnnotationReply = z.infer<typeof AnnotationReplySchema>;
+
+export const ReviewAnnotationSchema = z.object({
+  id: z.string().min(1),
+  number: z.number().int().positive(),
+  view: z.enum(['plan', 'elevation']),
+  wallId: z.string().optional(),
+  /** In plan view: room (x,y) inches. In elevation view: (wallOffset, heightAFF) inches */
+  x: z.number(),
+  y: z.number(),
+  category: AnnotationCategorySchema.default('design'),
+  status: z.enum(['open', 'resolved']).default('open'),
+  author: z.enum(['user', 'agent']).default('user'),
+  title: z.string().min(1),
+  body: z.string().default(''),
+  createdAt: z.string(),
+  replies: z.array(AnnotationReplySchema).default([]),
+});
+export type ReviewAnnotation = z.infer<typeof ReviewAnnotationSchema>;
+
+export const WallOverrideSchema = z.object({
+  wallId: z.string().min(1),
+  action: z.enum(['demolish', 'add', 'modify']),
+  wall: WallSchema.optional(),
+});
+export type WallOverride = z.infer<typeof WallOverrideSchema>;
+
+export const OpeningOverrideSchema = z.object({
+  openingId: z.string().min(1),
+  action: z.enum(['remove', 'add', 'modify']),
+  opening: OpeningSchema.optional(),
+});
+export type OpeningOverride = z.infer<typeof OpeningOverrideSchema>;
+
+export const FinishPaletteSchema = z.object({
+  cabinetColor: z.string().default('Warm Rift White Oak / Satin White'),
+  countertopMaterial: z.string().default('Honed Quartzite (3cm)'),
+  backsplashMaterial: z.string().default('Handmade Ceramic Zellige Tile'),
+  hardwareFinish: z.string().default('Brushed Unlacquered Brass'),
+});
+export type FinishPalette = z.infer<typeof FinishPaletteSchema>;
+
+export const DesignOptionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string().default(''),
+  finishPalette: FinishPaletteSchema.default({}),
+  wallOverrides: z.array(WallOverrideSchema).default([]),
+  openingOverrides: z.array(OpeningOverrideSchema).default([]),
+  elements: z.array(KitchenElementSchema).default([]),
+  mep: z.array(MepItemSchema).default([]),
+  annotations: z.array(ReviewAnnotationSchema).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type DesignOption = z.infer<typeof DesignOptionSchema>;
+
+export const CostRuleSchema = z.object({
+  label: z.string(),
+  unit: z.enum(['each', 'linear_ft', 'sq_ft']),
+  unitCost: z.number().min(0),
+});
+export type CostRule = z.infer<typeof CostRuleSchema>;
+
+export const RoomShellSchema = z.object({
+  width: z.number().positive(), // X inches
+  depth: z.number().positive(), // Y inches
+  ceilingHeight: z.number().positive().default(96),
+  wallThickness: z.number().positive().default(4.5),
+  walls: z.array(WallSchema),
+  openings: z.array(OpeningSchema).default([]),
+});
+export type RoomShell = z.infer<typeof RoomShellSchema>;
+
+export const ProjectMetaSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().default(''),
+  address: z.string().default(''),
+  client: z.string().default(''),
+  designer: z.string().default('Builder Graid Studio'),
+  units: UnitSystemSchema.default('imperial'),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProjectMeta = z.infer<typeof ProjectMetaSchema>;
+
+export const ProjectSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  id: z.string().min(1),
+  meta: ProjectMetaSchema,
+  room: RoomShellSchema,
+  costCatalog: z.record(z.string(), CostRuleSchema).default({}),
+  activeOptionId: z.string().min(1),
+  options: z.array(DesignOptionSchema).min(1),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
+export interface UiFocusEvent {
+  type: 'ui_focus';
+  projectId?: string;
+  optionId?: string;
+  compareOptionId?: string;
+  workspace?: 'plan' | 'elevations' | '3d' | 'compare' | 'schedules' | 'export';
+  wallId?: string;
+  compareMode?: 'side-by-side' | 'overlay';
+  layers?: Partial<LayerVisibility>;
+  toast?: string;
+}
+
+export interface LayerVisibility {
+  baseCabinets: boolean;
+  upperCabinets: boolean;
+  countertops: boolean;
+  dimensions: boolean;
+  electrical: boolean;
+  lighting: boolean;
+  plumbing: boolean;
+  gasVent: boolean;
+  nkbaOverlays: boolean;
+  annotations: boolean;
+}
+
+export const DEFAULT_LAYERS: LayerVisibility = {
+  baseCabinets: true,
+  upperCabinets: true,
+  countertops: true,
+  dimensions: true,
+  electrical: false,
+  lighting: false,
+  plumbing: false,
+  gasVent: false,
+  nkbaOverlays: true,
+  annotations: true,
+};

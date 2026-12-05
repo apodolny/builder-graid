@@ -1,0 +1,352 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { analyzeOption } from '../src/shared/analysis.js';
+import { compareOptions } from '../src/shared/diff.js';
+import {
+  computeFrontSegments,
+  listElevationTargets,
+  projectWallElevation,
+} from '../src/shared/geometry.js';
+import { generateSchedules } from '../src/shared/schedules.js';
+import {
+  renderComparisonSheetSvg,
+  renderElevationsSheetSvg,
+  renderFloorPlanSheetSvg,
+  renderMepSheetSvg,
+} from '../src/shared/svgExport.js';
+import { createStarterProject } from '../src/shared/templates.js';
+import { formatArchDim, formatDimension, parseDimension } from '../src/shared/units.js';
+import { createAppServer } from '../src/server/index.js';
+import { createBuilderGraidMcpServer } from '../src/server/mcpTools.js';
+import { ProjectStore } from '../src/server/store.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-graid-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('Units (Imperial & Metric)', () => {
+  it('formats and parses imperial feet-inches and fractions cleanly', () => {
+    expect(formatArchDim(180, 'imperial')).toBe(`15'-0"`);
+    expect(formatDimension(36, 'imperial')).toBe(`36"`);
+    expect(formatDimension(54.5, 'imperial')).toBe(`4'-6 1/2"`);
+    expect(parseDimension(`12'-6 1/2"`, 'imperial')).toBeCloseTo(150.5, 4);
+    expect(parseDimension(`36"`, 'imperial')).toBeCloseTo(36, 4);
+  });
+
+  it('formats and parses metric mm/cm/m accurately', () => {
+    expect(formatDimension(36, 'metric')).toBe('914 mm');
+    expect(parseDimension('914mm', 'metric')).toBeCloseTo(35.984, 2);
+    expect(parseDimension('1.5 m', 'metric')).toBeCloseTo(59.055, 2);
+    expect(parseDimension('91.4 cm', 'imperial')).toBeCloseTo(35.984, 2);
+  });
+});
+
+describe('Starter Project, Elevations, NKBA Analysis & Diffs', () => {
+  const project = createStarterProject();
+  const [optA, optB, optC] = project.options;
+
+  it('projects interior elevations for walls and island faces', () => {
+    const targets = listElevationTargets(project.room, optA);
+    expect(targets.length).toBeGreaterThanOrEqual(6); // 4 walls + 2 island faces
+    const north = projectWallElevation(project.room, optA, 'wall-north');
+    expect(north).not.toBeNull();
+    expect(north!.openings.length).toBe(1);
+    expect(north!.elements.length).toBeGreaterThan(4);
+    const west = projectWallElevation(project.room, optA, 'wall-west');
+    expect(west!.elements.some((e) => e.element.type === 'range')).toBe(true);
+  });
+
+  it('projects distinct front (work side) vs back (seating side) graphics for islands', () => {
+    const island = optA.elements.find((e) => e.category === 'island')!;
+    const front = projectWallElevation(project.room, optA, `island:${island.id}:front`);
+    const back = projectWallElevation(project.room, optA, `island:${island.id}:back`);
+
+    expect(front).not.toBeNull();
+    expect(back).not.toBeNull();
+
+    const frontIsl = front!.elements.find((e) => e.element.id === island.id)!;
+    const backIsl = back!.elements.find((e) => e.element.id === island.id)!;
+
+    expect(frontIsl.face).toBe('front');
+    expect(frontIsl.faceConfig.style).toBe('cabinets');
+    expect(frontIsl.faceConfig.doors).toBe(island.doors);
+    expect(frontIsl.faceConfig.drawers).toBe(island.drawers);
+
+    // Back defaults to plain finished seating-side panel with 0 doors and 0 drawers
+    expect(backIsl.face).toBe('back');
+    expect(backIsl.faceConfig.style).toBe('plain_panel');
+    expect(backIsl.faceConfig.doors).toBe(0);
+    expect(backIsl.faceConfig.drawers).toBe(0);
+    // Stools appear on seating side only
+    expect(front!.elements.some((e) => e.element.category === 'seating')).toBe(false);
+    expect(back!.elements.some((e) => e.element.category === 'seating')).toBe(true);
+  });
+
+  it('computes unequal drawer heights and door widths accurately', () => {
+    // Shallow upper drawer (8") + deep pot-and-pan lower drawer (18") across 26.5" cooktop body
+    const spans = computeFrontSegments(26.5, 2, [8, 18]);
+    expect(spans).toHaveLength(2);
+    expect(spans[0] + spans[1]).toBeCloseTo(26.5, 4);
+    expect(spans[1]).toBeCloseTo(spans[0] * (18 / 8), 4);
+
+    // Unequal 12" / 24" door fronts on a 36" cabinet
+    const doorSpans = computeFrontSegments(33.6, 2, [12, 24]);
+    expect(doorSpans[1]).toBeCloseTo(doorSpans[0] * 2, 4);
+
+    // Falls back to equal fronts when custom sizes omitted
+    const equalSpans = computeFrontSegments(30, 3);
+    expect(equalSpans).toEqual([10, 10, 10]);
+  });
+
+  it('evaluates NKBA compliance, schedules, and costs for all 3 starter options', () => {
+    for (const opt of [optA, optB, optC]) {
+      const analysis = analyzeOption(project, opt);
+      expect(analysis.workTriangle.present).toBe(true);
+      expect(analysis.metrics.nkbaScore).toBeGreaterThanOrEqual(70);
+      expect(analysis.metrics.estimatedCost.total).toBeGreaterThan(10000);
+
+      const schedules = generateSchedules(project, opt);
+      expect(schedules.cabinets.length).toBeGreaterThan(4);
+      expect(schedules.appliances.length).toBeGreaterThanOrEqual(3);
+      expect(schedules.mep.length).toBeGreaterThan(5);
+    }
+  });
+
+  it('computes meaningful geometric & metric diffs between Option A and Option B', () => {
+    const diff = compareOptions(project, optA, optB);
+    expect(diff.elementDiffs.some((d) => d.status === 'added' || d.status === 'removed')).toBe(true);
+    expect(diff.highlights.length).toBeGreaterThan(0);
+    expect(diff.deltas.estimatedCost).not.toBe(0);
+  });
+
+  it('exports valid architectural SVG sheets (A1.01 through A4.01)', () => {
+    const s1 = renderFloorPlanSheetSvg(project, optA);
+    const s2 = renderElevationsSheetSvg(project, optA);
+    const s3 = renderMepSheetSvg(project, optA);
+    const s4 = renderComparisonSheetSvg(project, optA, optB);
+
+    expect(s1).toContain('<svg');
+    expect(s1).toContain('A1.01');
+    expect(s2).toContain('A2.01');
+    expect(s3).toContain('A3.01');
+    expect(s4).toContain('A4.01');
+  });
+});
+
+describe('ProjectStore & MCP Tool Registry End-to-End', () => {
+  it('supports full MCP workflow: create, unit toggle, clone, edit, MEP, pins, compare, export', async () => {
+    const dataDir = makeTempDir();
+    const exportDir = makeTempDir();
+    const store = new ProjectStore(dataDir);
+    const { registry } = createBuilderGraidMcpServer(store, { exportDir });
+
+    const parseText = (res: { content: Array<{ type: string; text?: string }> }) => {
+      const first = res.content[0];
+      if (!first || typeof first.text !== 'string') throw new Error('Expected text content');
+      return JSON.parse(first.text);
+    };
+
+    // 1. Starter project is seeded automatically
+    const listRes = parseText(await registry.callTool('list_projects', {}));
+    expect(listRes.projects.length).toBe(1);
+    const starterId = listRes.projects[0].id;
+
+    // 2. Toggle unit system & verify persistence on disk
+    const unitRes = parseText(
+      await registry.callTool('set_project_units', { projectId: starterId, units: 'metric' })
+    );
+    expect(unitRes.units).toBe('metric');
+    const savedOnDisk = JSON.parse(
+      fs.readFileSync(path.join(dataDir, `${starterId}.bgraid.json`), 'utf-8')
+    );
+    expect(savedOnDisk.meta.units).toBe('metric');
+
+    // 3. Clone Option A and add a microwave drawer via MCP
+    const cloneRes = parseText(
+      await registry.callTool('clone_option', {
+        projectId: starterId,
+        newName: 'Option D — Island Microwave Test',
+      })
+    );
+    expect(cloneRes.optionId).toBeTruthy();
+
+    const addRes = parseText(
+      await registry.callTool('add_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        catalogKey: 'microwave_drawer_24',
+        x: '80"',
+        y: '72"',
+        rotation: 180,
+      })
+    );
+    expect(addRes.added.code).toBe('MWD24');
+
+    // 3b. Customize island backFace independently via MCP update_element
+    const projSnapshot = store.getProject(starterId)!;
+    const clonedOpt = projSnapshot.options.find((o) => o.id === cloneRes.optionId)!;
+    const isl = clonedOpt.elements.find((e) => e.category === 'island')!;
+    const backUpdate = parseText(
+      await registry.callTool('update_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        elementId: isl.id,
+        backFace: { style: 'wainscoting', panels: 4 },
+      })
+    );
+    expect(backUpdate.updated.doors).toBe(isl.doors);
+    expect(backUpdate.updated.backFace.style).toBe('wainscoting');
+    expect(backUpdate.updated.backFace.panels).toBe(4);
+    const backElevRes = parseText(
+      await registry.callTool('get_elevation_data', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        targetId: `island:${isl.id}:back`,
+      })
+    );
+    const backIslProj = backElevRes.elevation.elements.find(
+      (e: { element: { id: string } }) => e.element.id === isl.id
+    );
+    expect(backIslProj.faceConfig.style).toBe('wainscoting');
+    expect(backIslProj.faceConfig.doors).toBe(0);
+
+    // 3c. Set unequal drawer heights (shallow upper + deep pot drawer) & unequal door widths via MCP
+    const cooktopAdd = parseText(
+      await registry.callTool('add_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        catalogKey: 'cooktop_36',
+        x: '12"',
+        y: '0"',
+        rotation: 0,
+        wallId: 'wall-north',
+        drawerHeights: ['8"', '18"'],
+      })
+    );
+    expect(cooktopAdd.added.drawers).toBe(2);
+    expect(cooktopAdd.added.drawerHeights).toEqual([8, 18]);
+
+    const northElev = parseText(
+      await registry.callTool('get_elevation_data', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        targetId: 'wall-north',
+      })
+    );
+    const cooktopProj = northElev.elevation.elements.find(
+      (e: { element: { id: string } }) => e.element.id === cooktopAdd.added.id
+    );
+    expect(cooktopProj.faceConfig.drawerHeights).toEqual([8, 18]);
+
+    // 4. Auto-generate MEP & analyze
+    const mepRes = parseText(
+      await registry.callTool('auto_generate_mep', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+      })
+    );
+    expect(mepRes.count).toBeGreaterThan(8);
+
+    const analysisRes = parseText(
+      await registry.callTool('analyze_option', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+      })
+    );
+    expect(analysisRes.metrics.nkbaScore).toBeGreaterThan(0);
+
+    // 5. Add, reply to, and resolve a review pin
+    const pinRes = parseText(
+      await registry.callTool('add_annotation', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        view: 'plan',
+        x: 90,
+        y: 80,
+        category: 'design',
+        title: 'Verify island microwave clearance',
+      })
+    );
+    const replyRes = parseText(
+      await registry.callTool('reply_annotation', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        annotationId: pinRes.annotation.id,
+        body: 'Confirmed 44" aisle clearance in front of microwave drawer.',
+        resolve: true,
+      })
+    );
+    expect(replyRes.annotation.status).toBe('resolved');
+    expect(replyRes.annotation.replies.length).toBe(1);
+
+    // 6. Export SVG sheet to disk
+    const exportRes = parseText(
+      await registry.callTool('export_sheet_svg', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        sheet: 'elevations',
+      })
+    );
+    expect(exportRes.exported).toBe(true);
+    expect(fs.existsSync(exportRes.path)).toBe(true);
+  });
+
+  it('serves REST API and Streamable HTTP MCP (/mcp) cleanly on localhost', async () => {
+    const dataDir = makeTempDir();
+    const exportDir = makeTempDir();
+    const srv = createAppServer({ port: 0, dataDir, exportDir });
+
+    await new Promise<void>((resolve) => {
+      srv.httpServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = srv.httpServer.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
+      expect(health.ok).toBe(true);
+      expect(health.projects).toBe(1);
+
+      const svgRes = await fetch(`${baseUrl}/api/projects/maple-st-kitchen/export/svg?sheet=plan`);
+      expect(svgRes.ok).toBe(true);
+      expect(await svgRes.text()).toContain('A1.01');
+
+      // Real MCP JSON-RPC tools/list over Streamable HTTP /mcp
+      const mcpResp = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/list',
+          params: {},
+        }),
+      });
+      expect(mcpResp.ok).toBe(true);
+      const rawBody = await mcpResp.text();
+      expect(rawBody).toContain('list_projects');
+      expect(rawBody).toContain('compare_options');
+      expect(rawBody).toContain('auto_generate_mep');
+      expect(rawBody).toContain('set_ui_view');
+    } finally {
+      await srv.close();
+    }
+  });
+});

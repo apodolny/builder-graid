@@ -1,0 +1,345 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import cors from 'cors';
+import express from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { analyzeOption } from '../shared/analysis.js';
+import { ELEMENT_CATALOG, MEP_CATALOG } from '../shared/catalog.js';
+import { compareOptions } from '../shared/diff.js';
+import { generateSchedules } from '../shared/schedules.js';
+import { ProjectSchema, type Project, type UiFocusEvent } from '../shared/schema.js';
+import {
+  renderComparisonSheetSvg,
+  renderElevationsSheetSvg,
+  renderFloorPlanSheetSvg,
+  renderMepSheetSvg,
+} from '../shared/svgExport.js';
+import {
+  autoGenerateMep,
+  createStandardWalls,
+  generateKitchenOption,
+  makeId,
+  type LayoutStyle,
+} from '../shared/templates.js';
+import { createBuilderGraidMcpServer } from './mcpTools.js';
+import { ProjectStore, type ProjectUpdatedEvent } from './store.js';
+
+export interface ServerInstance {
+  app: express.Express;
+  httpServer: http.Server;
+  store: ProjectStore;
+  port: number;
+  close: () => Promise<void>;
+}
+
+export function createAppServer(options?: {
+  port?: number;
+  dataDir?: string;
+  exportDir?: string;
+}): ServerInstance {
+  const port = options?.port ?? Number(process.env.PORT ?? 4310);
+  const store = new ProjectStore(options?.dataDir);
+  const { registry } = createBuilderGraidMcpServer(store, { exportDir: options?.exportDir });
+
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: '10mb' }));
+
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+  const broadcast = (payload: unknown) => {
+    const data = JSON.stringify(payload);
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(data);
+      }
+    }
+  };
+
+  store.on('project_updated', (ev: ProjectUpdatedEvent) => {
+    broadcast({ type: 'project_updated', ...ev });
+  });
+  store.on('project_deleted', (ev: { projectId: string }) => {
+    broadcast({ type: 'project_deleted', ...ev });
+  });
+  store.on('ui_focus', (ev: UiFocusEvent) => {
+    broadcast(ev);
+  });
+
+  wss.on('connection', (ws) => {
+    ws.send(
+      JSON.stringify({
+        type: 'connected',
+        projects: store.listProjects(),
+      })
+    );
+  });
+
+  // ==================== REST API ====================
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, name: 'builder-graid', projects: store.listProjects().length });
+  });
+
+  app.get('/api/catalog', (_req, res) => {
+    res.json({ elements: ELEMENT_CATALOG, mep: MEP_CATALOG });
+  });
+
+  app.get('/api/projects', (_req, res) => {
+    res.json({ projects: store.listProjects() });
+  });
+
+  app.post('/api/projects', (req, res) => {
+    try {
+      const {
+        name = 'Untitled Kitchen',
+        width = 180,
+        depth = 156,
+        ceilingHeight = 96,
+        units = 'imperial',
+        address = '',
+        client = '',
+        layoutStyle = 'l_shape_island',
+      } = req.body ?? {};
+      const now = new Date().toISOString();
+      const slug =
+        String(name)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 40) || makeId('proj');
+      const id = store.getProject(slug) ? `${slug}-${Date.now().toString(36).slice(-4)}` : slug;
+
+      const room = {
+        width: Number(width),
+        depth: Number(depth),
+        ceilingHeight: Number(ceilingHeight),
+        wallThickness: 4.5,
+        walls: createStandardWalls(Number(width), Number(depth), Number(ceilingHeight)),
+        openings: [
+          {
+            id: makeId('open'),
+            wallId: 'wall-north',
+            type: 'window' as const,
+            label: 'Garden Window',
+            offset: Math.round(Number(width) * 0.3),
+            width: Math.min(60, Math.round(Number(width) * 0.33)),
+            height: 44,
+            sillHeight: 42,
+            swingDirection: 'none' as const,
+          },
+        ],
+      };
+
+      const opt = generateKitchenOption(room, layoutStyle as LayoutStyle);
+      const project: Project = {
+        schemaVersion: 1,
+        id,
+        meta: {
+          name: String(name),
+          description: '',
+          address: String(address),
+          client: String(client),
+          designer: 'Builder Graid Studio',
+          units: units === 'metric' ? 'metric' : 'imperial',
+          createdAt: now,
+          updatedAt: now,
+        },
+        room,
+        costCatalog: {},
+        activeOptionId: opt.id,
+        options: [opt],
+      };
+
+      const saved = store.saveProject(project, 'ui', `Created "${project.meta.name}"`);
+      res.status(201).json(saved);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/projects/import', (req, res) => {
+    try {
+      const parsed = ProjectSchema.parse(req.body);
+      const saved = store.saveProject(parsed, 'ui', `Imported "${parsed.meta.name}"`, false);
+      res.status(201).json(saved);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/projects/:id', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    res.json({
+      project,
+      canUndo: store.canUndo(project.id),
+      canRedo: store.canRedo(project.id),
+    });
+  });
+
+  app.put('/api/projects/:id', (req, res) => {
+    try {
+      const body = req.body?.project ?? req.body;
+      if (body.id !== req.params.id) {
+        body.id = req.params.id;
+      }
+      const saved = store.saveProject(body, 'ui');
+      res.json({
+        project: saved,
+        canUndo: store.canUndo(saved.id),
+        canRedo: store.canRedo(saved.id),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const ok = store.deleteProject(req.params.id);
+    if (!ok) return res.status(404).json({ error: 'Project not found' });
+    res.json({ deleted: true });
+  });
+
+  app.post('/api/projects/:id/undo', (req, res) => {
+    const project = store.undo(req.params.id);
+    if (!project) return res.status(400).json({ error: 'Nothing to undo' });
+    res.json({ project, canUndo: store.canUndo(project.id), canRedo: store.canRedo(project.id) });
+  });
+
+  app.post('/api/projects/:id/redo', (req, res) => {
+    const project = store.redo(req.params.id);
+    if (!project) return res.status(400).json({ error: 'Nothing to redo' });
+    res.json({ project, canUndo: store.canUndo(project.id), canRedo: store.canRedo(project.id) });
+  });
+
+  app.post('/api/projects/:id/options/:optionId/auto-mep', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const opt = project.options.find((o) => o.id === req.params.optionId);
+    if (!opt) return res.status(404).json({ error: 'Option not found' });
+    opt.mep = autoGenerateMep(project.room, opt);
+    const saved = store.saveProject(project, 'ui', `Auto-generated ${opt.mep.length} MEP points`);
+    res.json({ project: saved });
+  });
+
+  app.get('/api/projects/:id/options/:optionId/analysis', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const opt = project.options.find((o) => o.id === req.params.optionId);
+    if (!opt) return res.status(404).json({ error: 'Option not found' });
+    res.json({
+      analysis: analyzeOption(project, opt),
+      schedules: generateSchedules(project, opt),
+    });
+  });
+
+  app.get('/api/projects/:id/compare', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const optA = project.options.find((o) => o.id === req.query.a) ?? project.options[0];
+    const optB = project.options.find((o) => o.id === req.query.b) ?? project.options[1] ?? optA;
+    res.json(compareOptions(project, optA, optB));
+  });
+
+  app.get('/api/projects/:id/export/svg', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const sheet = String(req.query.sheet ?? 'plan');
+    const opt = project.options.find((o) => o.id === req.query.optionId) ?? project.options[0];
+    let svg: string;
+    if (sheet === 'elevations') {
+      svg = renderElevationsSheetSvg(project, opt);
+    } else if (sheet === 'mep') {
+      svg = renderMepSheetSvg(project, opt);
+    } else if (sheet === 'comparison') {
+      const optB =
+        project.options.find((o) => o.id === req.query.compareOptionId) ??
+        project.options.find((o) => o.id !== opt.id) ??
+        opt;
+      svg = renderComparisonSheetSvg(project, opt, optB);
+    } else {
+      svg = renderFloorPlanSheetSvg(project, opt);
+    }
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Content-Disposition', `inline; filename="${project.id}-${sheet}.svg"`);
+    res.send(svg);
+  });
+
+  // Internal RPC endpoint used by stdio MCP bridge to route calls through the live server
+  app.post('/api/mcp-rpc', async (req, res) => {
+    const { tool, args } = req.body ?? {};
+    if (typeof tool !== 'string') {
+      return res.status(400).json({ error: 'Missing tool name' });
+    }
+    const result = await registry.callTool(tool, args ?? {});
+    res.json(result);
+  });
+
+  // ==================== STREAMABLE HTTP MCP ENDPOINT ====================
+  // Stateless Streamable HTTP MCP transport: each request gets a fresh McpServer + transport
+  // backed by the shared live ProjectStore (instant WebSocket broadcast to open browser tabs!).
+  app.all('/mcp', async (req, res) => {
+    try {
+      const { server: mcpServer } = createBuilderGraidMcpServer(store, {
+        exportDir: options?.exportDir,
+      });
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      res.on('close', () => {
+        transport.close().catch(() => {});
+        mcpServer.close().catch(() => {});
+      });
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: err instanceof Error ? err.message : String(err) },
+          id: null,
+        });
+      }
+    }
+  });
+
+  // ==================== PRODUCTION STATIC ASSETS ====================
+  const clientDistDir = path.resolve(process.cwd(), 'dist', 'client');
+  if (fs.existsSync(clientDistDir)) {
+    app.use(express.static(clientDistDir));
+    app.get(/^(?!\/api|\/mcp|\/ws).*/, (_req, res) => {
+      res.sendFile(path.join(clientDistDir, 'index.html'));
+    });
+  }
+
+  return {
+    app,
+    httpServer,
+    store,
+    port,
+    close: () =>
+      new Promise<void>((resolve) => {
+        wss.close(() => {
+          httpServer.close(() => resolve());
+        });
+      }),
+  };
+}
+
+// Start directly when executed as main entry point
+const isDirectRun =
+  process.argv[1] &&
+  (process.argv[1].endsWith('server/index.ts') || process.argv[1].endsWith('server/index.js'));
+
+if (isDirectRun) {
+  const instance = createAppServer();
+  instance.httpServer.listen(instance.port, '127.0.0.1', () => {
+    console.log(`\n  🏗️  Builder Graid Server running at http://localhost:${instance.port}`);
+    console.log(`  🔌 Streamable HTTP MCP endpoint:     http://localhost:${instance.port}/mcp`);
+    console.log(`  📁 Local project storage:            ${instance.store.dataDir}\n`);
+  });
+}

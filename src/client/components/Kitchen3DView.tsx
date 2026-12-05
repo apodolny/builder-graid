@@ -1,0 +1,706 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  Box,
+  Compass,
+  Eye,
+  Footprints,
+  Lightbulb,
+  Moon,
+  Palette,
+  RotateCcw,
+  Sun,
+} from 'lucide-react';
+import { getElementFootprint } from '@shared/geometry';
+import type { DesignOption, Project } from '@shared/schema';
+import { formatDimension } from '@shared/units';
+import {
+  buildKitchenScene,
+  IN_TO_FT,
+  type BuiltKitchenScene,
+  type LightingMood3D,
+  type ObstacleBox2D,
+  type RenderStyle3D,
+} from '../three/buildKitchenScene';
+
+interface Kitchen3DViewProps {
+  project: Project;
+  option: DesignOption;
+}
+
+type CameraMode = 'orbit' | 'walk';
+type ViewPreset = 'dollhouse' | 'entry' | 'island' | 'sink' | 'cooktop';
+
+const EYE_HEIGHT_FT = 5.5; // 5'-6" standing eye level
+const PLAYER_RADIUS_FT = 0.72;
+
+function collidesWithObstacles(
+  x: number,
+  z: number,
+  obstacles: ObstacleBox2D[],
+  roomW: number,
+  roomD: number
+): boolean {
+  const wallPad = 0.85;
+  if (x < wallPad || x > roomW - wallPad || z < wallPad || z > roomD - wallPad) {
+    return true;
+  }
+  for (const box of obstacles) {
+    if (
+      x + PLAYER_RADIUS_FT > box.minX &&
+      x - PLAYER_RADIUS_FT < box.maxX &&
+      z + PLAYER_RADIUS_FT > box.minZ &&
+      z - PLAYER_RADIUS_FT < box.maxZ
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findSafeWalkSpot(
+  preferredX: number,
+  preferredZ: number,
+  obstacles: ObstacleBox2D[],
+  roomW: number,
+  roomD: number
+): { x: number; z: number } {
+  const clampX = (v: number) => Math.max(1.1, Math.min(roomW - 1.1, v));
+  const clampZ = (v: number) => Math.max(1.1, Math.min(roomD - 1.1, v));
+
+  const px = clampX(preferredX);
+  const pz = clampZ(preferredZ);
+  if (!collidesWithObstacles(px, pz, obstacles, roomW, roomD)) {
+    return { x: px, z: pz };
+  }
+
+  // Spiral search for nearest collision-free standing point
+  for (let radius = 0.5; radius <= 8; radius += 0.5) {
+    for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 6) {
+      const cx = clampX(px + Math.cos(angle) * radius);
+      const cz = clampZ(pz + Math.sin(angle) * radius);
+      if (!collidesWithObstacles(cx, cz, obstacles, roomW, roomD)) {
+        return { x: cx, z: cz };
+      }
+    }
+  }
+  return { x: roomW / 2, z: roomD / 2 };
+}
+
+export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({ project, option }) => {
+  const mountRef = useRef<HTMLDivElement>(null);
+
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [renderStyle, setRenderStyle] = useState<RenderStyle3D>('realistic');
+  const [lightingMood, setLightingMood] = useState<LightingMood3D>('daylight');
+  const [smartCutaway, setSmartCutaway] = useState<boolean>(true);
+  const [showMepLights, setShowMepLights] = useState<boolean>(true);
+  const [activePreset, setActivePreset] = useState<ViewPreset>('dollhouse');
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [hudCoords, setHudCoords] = useState<{ xIn: number; yIn: number }>({
+    xIn: project.room.width / 2,
+    yIn: project.room.depth / 2,
+  });
+
+  // Mutable refs shared with the requestAnimationFrame loop
+  const cameraModeRef = useRef<CameraMode>(cameraMode);
+  cameraModeRef.current = cameraMode;
+  const smartCutawayRef = useRef<boolean>(smartCutaway);
+  smartCutawayRef.current = smartCutaway;
+  const showMepLightsRef = useRef<boolean>(showMepLights);
+  showMepLightsRef.current = showMepLights;
+
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const builtRef = useRef<BuiltKitchenScene | null>(null);
+
+  const walkPoseRef = useRef({
+    pos: new THREE.Vector3(project.room.width * IN_TO_FT * 0.72, EYE_HEIGHT_FT, project.room.depth * IN_TO_FT * 0.78),
+    yaw: Math.PI * 0.25, // Looking toward NW corner
+    pitch: -0.06,
+  });
+  const keysRef = useRef<Set<string>>(new Set());
+  const lookDragRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
+    active: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
+  const applyWalkCamera = useCallback(() => {
+    const cam = cameraRef.current;
+    if (!cam) return;
+    const { pos, yaw, pitch } = walkPoseRef.current;
+    cam.position.copy(pos);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.y = yaw;
+    cam.rotation.x = pitch;
+    cam.rotation.z = 0;
+  }, []);
+
+  const jumpToPreset = useCallback(
+    (preset: ViewPreset) => {
+      setActivePreset(preset);
+      const cam = cameraRef.current;
+      const controls = controlsRef.current;
+      const built = builtRef.current;
+      if (!cam || !controls || !built) return;
+
+      const { width: roomW, depth: roomD, height: roomH } = built.roomSizeFt;
+      const center = built.roomCenter;
+
+      if (preset === 'dollhouse') {
+        setCameraMode('orbit');
+        cam.fov = 48;
+        cam.updateProjectionMatrix();
+        const dist = Math.max(roomW, roomD) * 1.15;
+        cam.position.set(center.x + dist * 0.72, roomH * 1.48, center.z + dist * 0.85);
+        controls.target.set(center.x, 2.6, center.z);
+        controls.enabled = true;
+        controls.update();
+        return;
+      }
+
+      // Walkthrough preset viewpoints
+      let targetX = center.x;
+      let targetZ = center.z;
+      let lookX = center.x;
+      let lookZ = center.z;
+      let lookY = 3.6;
+
+      if (preset === 'entry') {
+        targetX = roomW - 1.6;
+        targetZ = roomD - 1.6;
+        lookX = roomW * 0.35;
+        lookZ = roomD * 0.28;
+        lookY = 3.8;
+      } else if (preset === 'island') {
+        const isl = option.elements.find((e) => e.category === 'island');
+        if (isl) {
+          const fp = getElementFootprint(isl);
+          // Stand 3.2 ft off the seating (back) side of the island looking across it
+          const backDx = -fp.frontDir.dx;
+          const backDz = -fp.frontDir.dy;
+          targetX = fp.cx * IN_TO_FT + backDx * (fp.h * IN_TO_FT * 0.5 + 2.8);
+          targetZ = fp.cy * IN_TO_FT + backDz * (fp.h * IN_TO_FT * 0.5 + 2.8);
+          lookX = fp.cx * IN_TO_FT;
+          lookZ = fp.cy * IN_TO_FT - fp.frontDir.dy * 2.5;
+          lookY = 3.4;
+        }
+      } else if (preset === 'sink') {
+        const sink =
+          option.elements.find((e) => e.type === 'sink') ??
+          option.elements.find((e) => e.type === 'sink_base');
+        if (sink) {
+          const fp = getElementFootprint(sink);
+          targetX = fp.cx * IN_TO_FT + fp.frontDir.dx * 3.0;
+          targetZ = fp.cy * IN_TO_FT + fp.frontDir.dy * 3.0;
+          lookX = fp.cx * IN_TO_FT;
+          lookZ = fp.cy * IN_TO_FT;
+          lookY = 4.0;
+        }
+      } else if (preset === 'cooktop') {
+        const cook =
+          option.elements.find((e) => e.type === 'range') ??
+          option.elements.find((e) => e.type === 'cooktop');
+        if (cook) {
+          const fp = getElementFootprint(cook);
+          targetX = fp.cx * IN_TO_FT + fp.frontDir.dx * 3.2;
+          targetZ = fp.cy * IN_TO_FT + fp.frontDir.dy * 3.2;
+          lookX = fp.cx * IN_TO_FT;
+          lookZ = fp.cy * IN_TO_FT;
+          lookY = 3.6;
+        }
+      }
+
+      const safe = findSafeWalkSpot(targetX, targetZ, built.obstacles, roomW, roomD);
+      const dx = lookX - safe.x;
+      const dz = lookZ - safe.z;
+      const horiz = Math.hypot(dx, dz) || 1;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.max(-0.6, Math.min(0.45, Math.atan2(lookY - EYE_HEIGHT_FT, horiz)));
+
+      walkPoseRef.current.pos.set(safe.x, EYE_HEIGHT_FT, safe.z);
+      walkPoseRef.current.yaw = yaw;
+      walkPoseRef.current.pitch = pitch;
+
+      controls.enabled = false;
+      cam.fov = 62;
+      cam.updateProjectionMatrix();
+      setCameraMode('walk');
+      applyWalkCamera();
+    },
+    [option.elements, applyWalkCamera]
+  );
+
+  // Switch cleanly between Orbit and Walkthrough when mode button is clicked
+  const switchCameraMode = useCallback(
+    (nextMode: CameraMode) => {
+      if (nextMode === cameraMode) return;
+      if (nextMode === 'orbit') {
+        jumpToPreset('dollhouse');
+      } else {
+        jumpToPreset('entry');
+      }
+    },
+    [cameraMode, jumpToPreset]
+  );
+
+  // Initialize Three.js WebGLRenderer, Camera, Controls, and Render Loop once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch (err) {
+      setWebglError(
+        err instanceof Error ? err.message : 'WebGL could not be initialized in this browser.'
+      );
+      return;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x141921);
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(
+      48,
+      (container.clientWidth || 800) / Math.max(1, container.clientHeight || 600),
+      0.15,
+      140
+    );
+    cameraRef.current = camera;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.minDistance = 4;
+    controls.maxDistance = 45;
+    controlsRef.current = controls;
+
+    // ResizeObserver for crisp resizing
+    const ro = new ResizeObserver(() => {
+      const w = container.clientWidth;
+      const h = Math.max(1, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+    ro.observe(container);
+
+    // Keyboard listeners for WASD / Arrow walkthrough
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
+        keysRef.current.add(k);
+        if (cameraModeRef.current === 'walk') {
+          e.preventDefault();
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    // Pointer drag-look in Walkthrough mode
+    const domEl = renderer.domElement;
+    const onPointerDown = (e: PointerEvent) => {
+      if (cameraModeRef.current !== 'walk') return;
+      lookDragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
+      domEl.setPointerCapture?.(e.pointerId);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (cameraModeRef.current !== 'walk' || !lookDragRef.current.active) return;
+      const dx = e.clientX - lookDragRef.current.lastX;
+      const dy = e.clientY - lookDragRef.current.lastY;
+      lookDragRef.current.lastX = e.clientX;
+      lookDragRef.current.lastY = e.clientY;
+      const sens = 0.0042;
+      walkPoseRef.current.yaw -= dx * sens;
+      walkPoseRef.current.pitch = Math.max(
+        -1.15,
+        Math.min(1.15, walkPoseRef.current.pitch - dy * sens)
+      );
+    };
+    const onPointerUp = () => {
+      lookDragRef.current.active = false;
+    };
+    domEl.addEventListener('pointerdown', onPointerDown);
+    domEl.addEventListener('pointermove', onPointerMove);
+    domEl.addEventListener('pointerup', onPointerUp);
+    domEl.addEventListener('pointercancel', onPointerUp);
+
+    // Animation loop
+    let animId = 0;
+    let lastTime = performance.now();
+    let hudTimer = 0;
+
+    const animate = (now: number) => {
+      animId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const built = builtRef.current;
+      if (built) {
+        // Toggle MEP glowing fixtures & lights
+        built.mepLightingGroup.visible = showMepLightsRef.current;
+
+        if (cameraModeRef.current === 'walk') {
+          // Always show all walls & ceiling during First-Person Walkthrough
+          built.ceilingGroup.visible = true;
+          for (const cw of built.cutawayWalls) {
+            cw.group.visible = true;
+            cw.attachedGroups.forEach((g) => (g.visible = true));
+          }
+
+          // WASD / Arrow movement with sliding collision detection
+          const keys = keysRef.current;
+          let fwd = 0;
+          let strafe = 0;
+          if (keys.has('w') || keys.has('arrowup')) fwd += 1;
+          if (keys.has('s') || keys.has('arrowdown')) fwd -= 1;
+          if (keys.has('d') || keys.has('arrowright')) strafe += 1;
+          if (keys.has('a') || keys.has('arrowleft')) strafe -= 1;
+
+          if (fwd !== 0 || strafe !== 0) {
+            const speed = keys.has('shift') ? 8.5 : 4.8; // ft/s
+            const yaw = walkPoseRef.current.yaw;
+            const forwardX = -Math.sin(yaw);
+            const forwardZ = -Math.cos(yaw);
+            const rightX = Math.cos(yaw);
+            const rightZ = -Math.sin(yaw);
+
+            let vx = forwardX * fwd + rightX * strafe;
+            let vz = forwardZ * fwd + rightZ * strafe;
+            const len = Math.hypot(vx, vz) || 1;
+            vx = (vx / len) * speed * dt;
+            vz = (vz / len) * speed * dt;
+
+            const cur = walkPoseRef.current.pos;
+            const { width: rw, depth: rd } = built.roomSizeFt;
+            const nextX = cur.x + vx;
+            const nextZ = cur.z + vz;
+
+            if (!collidesWithObstacles(nextX, cur.z, built.obstacles, rw, rd)) {
+              cur.x = nextX;
+            }
+            if (!collidesWithObstacles(cur.x, nextZ, built.obstacles, rw, rd)) {
+              cur.z = nextZ;
+            }
+          }
+
+          applyWalkCamera();
+
+          hudTimer += dt;
+          if (hudTimer > 0.15) {
+            hudTimer = 0;
+            setHudCoords({
+              xIn: Math.round(walkPoseRef.current.pos.x / IN_TO_FT),
+              yIn: Math.round(walkPoseRef.current.pos.z / IN_TO_FT),
+            });
+          }
+        } else {
+          // Orbit / Dollhouse mode with Smart Wall & Ceiling Cutaway
+          controls.update();
+          const cutawayOn = smartCutawayRef.current;
+          built.ceilingGroup.visible = !cutawayOn;
+
+          if (cutawayOn) {
+            const camDir = new THREE.Vector3(
+              camera.position.x - built.roomCenter.x,
+              0,
+              camera.position.z - built.roomCenter.z
+            ).normalize();
+            for (const cw of built.cutawayWalls) {
+              // Hide perimeter walls standing between camera and room interior
+              const shouldHide =
+                cw.side !== 'interior' && camDir.dot(cw.outwardNormal) > 0.18;
+              cw.group.visible = !shouldHide;
+              cw.attachedGroups.forEach((g) => (g.visible = !shouldHide));
+            }
+          } else {
+            for (const cw of built.cutawayWalls) {
+              cw.group.visible = true;
+              cw.attachedGroups.forEach((g) => (g.visible = true));
+            }
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    };
+
+    animId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      ro.disconnect();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      domEl.removeEventListener('pointerdown', onPointerDown);
+      domEl.removeEventListener('pointermove', onPointerMove);
+      domEl.removeEventListener('pointerup', onPointerUp);
+      domEl.removeEventListener('pointercancel', onPointerUp);
+      controls.dispose();
+      renderer.dispose();
+    };
+  }, [applyWalkCamera]);
+
+  // Rebuild 3D kitchen geometry whenever project, active option, visual style, or lighting mood changes
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!scene || !camera || !controls) return;
+
+    // Clean up previous scene meshes/materials/textures
+    if (builtRef.current) {
+      scene.remove(builtRef.current.root);
+      builtRef.current.dispose();
+      builtRef.current = null;
+    }
+
+    // Update studio sky/backdrop for visual style & mood
+    if (renderStyle === 'clay') {
+      scene.background = new THREE.Color(lightingMood === 'evening' ? 0x1e242d : 0xdfe4ea);
+    } else {
+      scene.background = new THREE.Color(lightingMood === 'evening' ? 0x11161f : 0xdbe7f3);
+    }
+
+    const built = buildKitchenScene(project, option, renderStyle, lightingMood);
+    builtRef.current = built;
+    scene.add(built.root);
+
+    // Position camera nicely on initial load (preserve user's camera when toggling style/options)
+    if (camera.position.lengthSq() < 0.01) {
+      const { width: roomW, depth: roomD, height: roomH } = built.roomSizeFt;
+      const dist = Math.max(roomW, roomD) * 1.15;
+      camera.position.set(
+        built.roomCenter.x + dist * 0.72,
+        roomH * 1.48,
+        built.roomCenter.z + dist * 0.85
+      );
+      controls.target.set(built.roomCenter.x, 2.6, built.roomCenter.z);
+      controls.update();
+    }
+  }, [project, option, renderStyle, lightingMood]);
+
+  const presets: Array<{ id: ViewPreset; label: string }> = [
+    { id: 'dollhouse', label: 'Dollhouse' },
+    { id: 'entry', label: 'Entry' },
+    { id: 'island', label: 'Island' },
+    { id: 'sink', label: 'Sink' },
+    { id: 'cooktop', label: 'Cooktop' },
+  ];
+
+  return (
+    <div className="relative flex-1 h-full bg-[#11161f] overflow-hidden select-none">
+      {/* WebGL Canvas Mount */}
+      <div
+        ref={mountRef}
+        className={`w-full h-full ${cameraMode === 'walk' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+      />
+
+      {webglError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 p-6">
+          <div className="max-w-md rounded-xl border border-rose-500/40 bg-slate-900 p-5 text-center space-y-2">
+            <div className="text-sm font-bold text-rose-300">3D WebGL Unavailable</div>
+            <p className="text-xs text-slate-400">{webglError}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Top HUD Bar (wraps cleanly without overlap at any viewport width) */}
+      <div className="no-print absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        {/* Left: Navigation & Viewpoint Controls */}
+        <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          {/* Orbit vs Walkthrough */}
+          <div className="flex items-center bg-[#131820]/95 backdrop-blur border border-slate-700/80 rounded-lg p-0.5 shadow-xl text-xs">
+            <button
+              onClick={() => switchCameraMode('orbit')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition ${
+                cameraMode === 'orbit'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>Orbit</span>
+            </button>
+            <button
+              onClick={() => switchCameraMode('walk')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition ${
+                cameraMode === 'walk'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <Footprints className="w-3.5 h-3.5" />
+              <span>Walkthrough</span>
+            </button>
+          </div>
+
+          {/* Preset Camera Viewpoints */}
+          <div className="flex items-center bg-[#131820]/95 backdrop-blur border border-slate-700/80 rounded-lg p-0.5 shadow-xl text-[11px]">
+            <span className="px-1.5 text-[10px] font-mono-arch uppercase text-slate-500">Views</span>
+            {presets.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => jumpToPreset(p.id)}
+                className={`px-2 py-1 rounded-md font-medium transition ${
+                  activePreset === p.id
+                    ? 'bg-slate-800 text-amber-300'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Right: Visual Style, Lighting Mood & Smart Cutaway Toggles */}
+        <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          {/* Realistic vs Architectural Clay */}
+          <div className="flex items-center bg-[#131820]/95 backdrop-blur border border-slate-700/80 rounded-lg p-0.5 shadow-xl text-[11px]">
+            <button
+              onClick={() => setRenderStyle('realistic')}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition ${
+                renderStyle === 'realistic'
+                  ? 'bg-slate-200 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Palette className="w-3 h-3" />
+              <span>Materials</span>
+            </button>
+            <button
+              onClick={() => setRenderStyle('clay')}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition ${
+                renderStyle === 'clay'
+                  ? 'bg-slate-200 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Box className="w-3 h-3" />
+              <span>Clay / CAD</span>
+            </button>
+          </div>
+
+          {/* Daylight vs Evening Glow */}
+          <button
+            onClick={() => setLightingMood((m) => (m === 'daylight' ? 'evening' : 'daylight'))}
+            title="Toggle Daylight / Evening Interior Lighting"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shadow-xl transition ${
+              lightingMood === 'evening'
+                ? 'bg-indigo-950/95 border-indigo-400/70 text-indigo-200'
+                : 'bg-[#131820]/95 border-slate-700/90 text-amber-300 hover:bg-slate-800'
+            }`}
+          >
+            {lightingMood === 'daylight' ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+                <span>Daylight</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                <span>Evening</span>
+              </>
+            )}
+          </button>
+
+          {/* MEP Glowing Lights Toggle */}
+          <button
+            onClick={() => setShowMepLights((v) => !v)}
+            title="Toggle Recessed Cans, Island Pendants & Under-Cabinet Lights"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shadow-xl transition ${
+              showMepLights
+                ? 'bg-[#131820]/95 border-amber-400/80 text-amber-300'
+                : 'bg-[#131820]/95 border-slate-700/80 text-slate-400'
+            }`}
+          >
+            <Lightbulb className="w-3.5 h-3.5" />
+            <span>MEP Lights</span>
+          </button>
+
+          {/* Smart Wall Cutaway (Orbit mode) */}
+          {cameraMode === 'orbit' && (
+            <button
+              onClick={() => setSmartCutaway((v) => !v)}
+              title="Auto-hide front walls & ceiling facing camera in Orbit mode"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shadow-xl transition ${
+                smartCutaway
+                  ? 'bg-[#131820]/95 border-sky-400/80 text-sky-300'
+                  : 'bg-[#131820]/95 border-slate-700/80 text-slate-400'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Cutaway</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => jumpToPreset('dollhouse')}
+            title="Reset Camera"
+            className="p-1.5 rounded-lg bg-[#131820]/95 border border-slate-700/80 text-slate-300 hover:text-white shadow-xl"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom Walkthrough / Orbit HUD */}
+      <div className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 bg-[#131820]/92 backdrop-blur border border-slate-700/80 rounded-xl px-4 py-2 shadow-2xl text-[11px]">
+        {cameraMode === 'walk' ? (
+          <>
+            <span className="font-mono-arch text-amber-300 font-semibold">WALKTHROUGH</span>
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-300">
+              <strong className="text-white">WASD / Arrows</strong> to walk ·{' '}
+              <strong className="text-white">Drag</strong> to look ·{' '}
+              <strong className="text-white">Shift</strong> faster
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="font-mono-arch text-slate-400">
+              Pos: {formatDimension(hudCoords.xIn, project.meta.units)},{' '}
+              {formatDimension(hudCoords.yIn, project.meta.units)} · Eye:{' '}
+              {formatDimension(EYE_HEIGHT_FT / IN_TO_FT, project.meta.units)}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="font-mono-arch text-sky-300 font-semibold">ORBIT / DOLLHOUSE</span>
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-300">
+              <strong className="text-white">Drag</strong> to orbit ·{' '}
+              <strong className="text-white">Scroll</strong> to zoom ·{' '}
+              <strong className="text-white">Right-drag</strong> to pan
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-400 truncate max-w-[240px]">
+              {option.finishPalette.cabinetColor}
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

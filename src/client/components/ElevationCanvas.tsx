@@ -1,0 +1,1064 @@
+import React, { useMemo, useState } from 'react';
+import { Grid2X2, MapPin, Square } from 'lucide-react';
+import {
+  computeFrontSegments,
+  listElevationTargets,
+  projectWallElevation,
+  type WallElevationData,
+} from '@shared/geometry';
+import type { DesignOption, Project } from '@shared/schema';
+import { formatArchDim, formatShortDim } from '@shared/units';
+import type { SelectionTarget } from './PlanCanvas';
+
+interface ElevationCanvasProps {
+  project: Project;
+  option: DesignOption;
+  activeWallId: string;
+  onSelectWall: (wallId: string) => void;
+  selection: SelectionTarget;
+  onSelect: (sel: SelectionTarget) => void;
+  onDropElevationPin: (wallId: string, x: number, y: number) => void;
+  showMep: boolean;
+  readOnly?: boolean;
+  compact?: boolean;
+}
+
+const SingleElevationSvg: React.FC<{
+  project: Project;
+  option: DesignOption;
+  data: WallElevationData;
+  selection: SelectionTarget;
+  onSelect: (sel: SelectionTarget) => void;
+  pinMode: boolean;
+  onDropPin: (wallId: string, x: number, y: number) => void;
+  showMep: boolean;
+  compact?: boolean;
+}> = ({
+  project,
+  option,
+  data,
+  selection,
+  onSelect,
+  pinMode,
+  onDropPin,
+  showMep,
+  compact = false,
+}) => {
+  const units = project.meta.units;
+  const wallW = data.target.length;
+  const wallH = data.target.ceilingHeight;
+
+  const padLeft = 42;
+  const padRight = 24;
+  const padTop = 24;
+  const padBottom = 38;
+  const vbW = wallW + padLeft + padRight;
+  const vbH = wallH + padTop + padBottom;
+
+  const toSvgY = (aff: number) => padTop + (wallH - aff);
+
+  const handleSvgClick: React.MouseEventHandler<SVGSVGElement> = (e) => {
+    if (!pinMode) return;
+    const svg = e.currentTarget;
+    const rect = svg.getBoundingClientRect();
+    const scaleX = vbW / rect.width;
+    const scaleY = vbH / rect.height;
+    const vx = (e.clientX - rect.left) * scaleX - padLeft;
+    const vy = wallH - ((e.clientY - rect.top) * scaleY - padTop);
+    if (vx >= 0 && vx <= wallW && vy >= 0 && vy <= wallH) {
+      onDropPin(data.target.id, Math.round(vx), Math.round(vy));
+    }
+  };
+
+  const pins = option.annotations.filter(
+    (a) => a.view === 'elevation' && a.wallId === data.target.id
+  );
+
+  return (
+    <svg
+      viewBox={`0 0 ${vbW} ${vbH}`}
+      onClick={handleSvgClick}
+      className={`w-full h-full bg-[#faf9f6] ${pinMode ? 'cursor-crosshair' : ''}`}
+    >
+      <defs>
+        <pattern id={`tile-${data.target.id}`} width="6" height="3" patternUnits="userSpaceOnUse">
+          <rect width="6" height="3" fill="#fdfcfb" stroke="#e7e5e4" strokeWidth="0.22" />
+        </pattern>
+      </defs>
+
+      {/* Wall Interior Plane */}
+      <rect
+        x={padLeft}
+        y={padTop}
+        width={wallW}
+        height={wallH}
+        fill="#ffffff"
+        stroke="#0f172a"
+        strokeWidth={1.1}
+      />
+
+      {/* Subtle Backsplash Band (36" -> 54" AFF, perimeter walls only) */}
+      {data.target.kind === 'wall' && (
+        <rect
+          x={padLeft}
+          y={toSvgY(54)}
+          width={wallW}
+          height={18}
+          fill={`url(#tile-${data.target.id})`}
+          opacity={0.7}
+        />
+      )}
+
+      {/* Horizontal Datum Guide Lines */}
+      {data.verticalKeyHeights.map((vh) => (
+        <g key={vh.label} pointerEvents="none">
+          <line
+            x1={padLeft - 4}
+            y1={toSvgY(vh.y)}
+            x2={padLeft + wallW + 4}
+            y2={toSvgY(vh.y)}
+            stroke="#cbd5e1"
+            strokeWidth={0.35}
+            strokeDasharray="2 2"
+          />
+          <text
+            x={padLeft - 6}
+            y={toSvgY(vh.y) + 1.5}
+            textAnchor="end"
+            fontSize={4}
+            fontFamily="ui-monospace, monospace"
+            fill="#475569"
+          >
+            {formatShortDim(vh.y, units)}
+          </text>
+          <text
+            x={padLeft + wallW + 5}
+            y={toSvgY(vh.y) + 1.5}
+            fontSize={3.2}
+            fontFamily="ui-monospace, monospace"
+            fill="#94a3b8"
+          >
+            {vh.label}
+          </text>
+        </g>
+      ))}
+
+      {/* Wall Openings (Windows / Doors / Cased Openings) */}
+      {data.openings.map((po) => {
+        const rx = padLeft + po.x;
+        const ry = toSvgY(po.bottom + po.h);
+        const isSelected = selection?.kind === 'opening' && selection.id === po.opening.id;
+        return (
+          <g
+            key={po.opening.id}
+            onClick={(e) => {
+              if (pinMode) return;
+              e.stopPropagation();
+              onSelect({ kind: 'opening', id: po.opening.id });
+            }}
+            className="cursor-pointer"
+          >
+            {/* Exterior trim casing */}
+            <rect
+              x={rx - 2}
+              y={ry - 2}
+              width={po.w + 4}
+              height={po.h + (po.bottom > 0 ? 4 : 2)}
+              fill="#f8fafc"
+              stroke={isSelected ? '#d97706' : '#64748b'}
+              strokeWidth={0.6}
+            />
+            <rect
+              x={rx}
+              y={ry}
+              width={po.w}
+              height={po.h}
+              fill={po.opening.type === 'window' ? '#e0f2fe' : '#f1f5f9'}
+              stroke={isSelected ? '#d97706' : '#0284c7'}
+              strokeWidth={0.85}
+            />
+            {po.opening.type === 'window' && (
+              <>
+                <line
+                  x1={rx + po.w / 2}
+                  y1={ry}
+                  x2={rx + po.w / 2}
+                  y2={ry + po.h}
+                  stroke="#0284c7"
+                  strokeWidth={0.65}
+                />
+                <line
+                  x1={rx}
+                  y1={ry + po.h * 0.55}
+                  x2={rx + po.w}
+                  y2={ry + po.h * 0.55}
+                  stroke="#0284c7"
+                  strokeWidth={0.45}
+                />
+              </>
+            )}
+            <text
+              x={rx + po.w / 2}
+              y={ry + po.h / 2 + 1.5}
+              textAnchor="middle"
+              fontSize={3.8}
+              fontFamily="ui-monospace, monospace"
+              fill="#0369a1"
+            >
+              {po.opening.label || po.opening.type.toUpperCase()}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Projected Kitchen Cabinets, Appliances & Fixtures */}
+      {data.elements.map((pe) => {
+        const el = pe.element;
+        const rx = padLeft + pe.x;
+        const ry = toSvgY(pe.bottom + pe.h);
+        const rw = pe.w;
+        const rh = pe.h;
+        const isSelected = selection?.kind === 'element' && selection.id === el.id;
+
+        if (pe.isReturnProfile) {
+          return (
+            <rect
+              key={`ret-${el.id}`}
+              x={rx}
+              y={ry}
+              width={rw}
+              height={rh}
+              fill="#f1f5f9"
+              fillOpacity={0.55}
+              stroke="#94a3b8"
+              strokeWidth={0.55}
+              strokeDasharray="2.5 1.5"
+            />
+          );
+        }
+
+        const isCabinet =
+          el.category === 'base_cabinet' ||
+          el.category === 'upper_cabinet' ||
+          el.category === 'tall_cabinet' ||
+          el.category === 'corner_cabinet' ||
+          el.category === 'island';
+
+        // Crisp architectural counter stool silhouette on seating-side elevations
+        if (el.category === 'seating') {
+          const seatY = ry;
+          const seatH = 2.4;
+          const footY = ry + rh - 7;
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              {/* Legs */}
+              <line
+                x1={rx + 3}
+                y1={seatY + seatH}
+                x2={rx + 1.5}
+                y2={ry + rh}
+                stroke={isSelected ? '#d97706' : '#475569'}
+                strokeWidth={0.9}
+              />
+              <line
+                x1={rx + rw - 3}
+                y1={seatY + seatH}
+                x2={rx + rw - 1.5}
+                y2={ry + rh}
+                stroke={isSelected ? '#d97706' : '#475569'}
+                strokeWidth={0.9}
+              />
+              {/* Footrest rung */}
+              <line
+                x1={rx + 2}
+                y1={footY}
+                x2={rx + rw - 2}
+                y2={footY}
+                stroke="#64748b"
+                strokeWidth={0.65}
+              />
+              {/* Seat cushion */}
+              <rect
+                x={rx + 1}
+                y={seatY}
+                width={Math.max(4, rw - 2)}
+                height={seatH}
+                rx={1}
+                fill="#ffffff"
+                stroke={isSelected ? '#d97706' : '#334155'}
+                strokeWidth={isSelected ? 1.1 : 0.75}
+              />
+            </g>
+          );
+        }
+
+        const faceCfg = pe.faceConfig;
+        const isBackFace = pe.face === 'back';
+        const hasBuiltInFronts =
+          isCabinet ||
+          (el.countertop && (faceCfg.doors > 0 || faceCfg.drawers > 0));
+        const showCabinets = hasBuiltInFronts && faceCfg.style === 'cabinets';
+        const showPlainPanel = isCabinet && faceCfg.style === 'plain_panel';
+        const showWainscoting = isCabinet && faceCfg.style === 'wainscoting';
+        const showOpenShelving = isCabinet && faceCfg.style === 'open_shelving';
+
+        const hasToeKick =
+          (el.category === 'base_cabinet' ||
+            el.category === 'tall_cabinet' ||
+            el.category === 'corner_cabinet' ||
+            el.category === 'island' ||
+            el.type === 'cooktop' ||
+            el.type === 'microwave_drawer') &&
+          pe.bottom === 0;
+        const toeH = hasToeKick ? 4 : 0;
+        const ctH = el.countertop ? 1.5 : 0;
+        const cooktopApronH = el.type === 'cooktop' ? 4 : 0;
+        const bodyY = ry + ctH + cooktopApronH;
+        const bodyH = Math.max(4, rh - ctH - cooktopApronH - toeH);
+
+        // Countertop spans left/right overhangs on islands
+        const ctLeft =
+          el.category === 'island'
+            ? rx - (isBackFace ? (el.overhang?.right ?? 0) : (el.overhang?.left ?? 0))
+            : rx - 0.5;
+        const ctWidth =
+          el.category === 'island'
+            ? rw + (el.overhang?.left ?? 0) + (el.overhang?.right ?? 0)
+            : rw + 1;
+        const backOverhangDepth = isBackFace ? (el.overhang?.back ?? 0) : 0;
+
+        const fill =
+          el.category === 'appliance'
+            ? '#e2e8f0'
+            : el.category === 'upper_cabinet'
+              ? '#fffbeb'
+              : el.category === 'island'
+                ? '#fef3c7'
+                : el.category === 'fixture'
+                  ? '#bae6fd'
+                  : '#f8fafc';
+
+        return (
+          <g
+            key={el.id}
+            onClick={(e) => {
+              if (pinMode) return;
+              e.stopPropagation();
+              onSelect({ kind: 'element', id: el.id });
+            }}
+            className="cursor-pointer"
+          >
+            {/* Main Carcass */}
+            <rect
+              x={rx}
+              y={ry}
+              width={rw}
+              height={rh}
+              fill={fill}
+              stroke={isSelected ? '#d97706' : '#1e293b'}
+              strokeWidth={isSelected ? 1.3 : 0.75}
+            />
+
+            {/* Subtle overhang shadow band under seating-side countertop */}
+            {backOverhangDepth >= 6 && (
+              <rect
+                x={rx + 0.5}
+                y={bodyY}
+                width={Math.max(2, rw - 1)}
+                height={3.2}
+                fill="#0f172a"
+                fillOpacity={0.07}
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Countertop Slab Profile */}
+            {ctH > 0 && (
+              <rect
+                x={ctLeft}
+                y={ry}
+                width={ctWidth}
+                height={ctH}
+                fill="#78716c"
+                stroke="#1e293b"
+                strokeWidth={0.45}
+              />
+            )}
+
+            {/* Cooktop Induction / Ventilation Clearance Apron */}
+            {cooktopApronH > 0 && (
+              <g pointerEvents="none">
+                <rect
+                  x={rx + 0.5}
+                  y={ry + ctH}
+                  width={Math.max(2, rw - 1)}
+                  height={cooktopApronH}
+                  fill="#cbd5e1"
+                  stroke="#475569"
+                  strokeWidth={0.45}
+                />
+                <line
+                  x1={rx + 4}
+                  y1={ry + ctH + cooktopApronH / 2}
+                  x2={rx + rw - 4}
+                  y2={ry + ctH + cooktopApronH / 2}
+                  stroke="#64748b"
+                  strokeWidth={0.5}
+                  strokeDasharray="2 1.5"
+                />
+              </g>
+            )}
+
+            {/* Recessed Toe Kick */}
+            {toeH > 0 && (
+              <rect
+                x={rx}
+                y={ry + rh - toeH}
+                width={rw}
+                height={toeH}
+                fill="#cbd5e1"
+                stroke="#475569"
+                strokeWidth={0.45}
+              />
+            )}
+
+            {/* Plain Finished Back Panel (no doors, drawers, or pulls) */}
+            {showPlainPanel && (
+              <rect
+                x={rx + 1}
+                y={bodyY + 0.8}
+                width={Math.max(2, rw - 2)}
+                height={Math.max(2, bodyH - 1.6)}
+                fill="none"
+                stroke="#cbd5e1"
+                strokeWidth={0.35}
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Decorative Wainscoting / Shaker Back Panels (no pulls or swings) */}
+            {showWainscoting &&
+              Array.from({ length: Math.max(1, Math.min(faceCfg.panels ?? 3, 6)) }).map(
+                (_, i, arr) => {
+                  const pad = 2;
+                  const gap = 2;
+                  const panelW = (rw - pad * 2 - gap * (arr.length - 1)) / arr.length;
+                  const px = rx + pad + i * (panelW + gap);
+                  return (
+                    <g key={i} pointerEvents="none">
+                      <rect
+                        x={px}
+                        y={bodyY + 2.5}
+                        width={Math.max(2, panelW)}
+                        height={Math.max(4, bodyH - 5)}
+                        fill="none"
+                        stroke="#64748b"
+                        strokeWidth={0.5}
+                      />
+                      <rect
+                        x={px + 1.5}
+                        y={bodyY + 4}
+                        width={Math.max(1, panelW - 3)}
+                        height={Math.max(2, bodyH - 8)}
+                        fill="none"
+                        stroke="#94a3b8"
+                        strokeWidth={0.35}
+                      />
+                    </g>
+                  );
+                }
+              )}
+
+            {/* Open Shelving / Bookcase Back Face */}
+            {showOpenShelving &&
+              Array.from({ length: Math.max(1, Math.min(faceCfg.panels ?? 3, 6)) }).map(
+                (_, i, arr) => {
+                  const bayW = (rw - 2.4) / arr.length;
+                  const bx = rx + 1.2 + i * bayW;
+                  return (
+                    <g key={i} pointerEvents="none">
+                      <rect
+                        x={bx + 0.4}
+                        y={bodyY + 1.2}
+                        width={Math.max(2, bayW - 0.8)}
+                        height={Math.max(4, bodyH - 2.4)}
+                        fill="#ffffff"
+                        fillOpacity={0.65}
+                        stroke="#64748b"
+                        strokeWidth={0.5}
+                      />
+                      <line
+                        x1={bx + 0.6}
+                        y1={bodyY + bodyH * 0.36}
+                        x2={bx + bayW - 0.6}
+                        y2={bodyY + bodyH * 0.36}
+                        stroke="#64748b"
+                        strokeWidth={0.55}
+                      />
+                      <line
+                        x1={bx + 0.6}
+                        y1={bodyY + bodyH * 0.68}
+                        x2={bx + bayW - 0.6}
+                        y2={bodyY + bodyH * 0.68}
+                        stroke="#64748b"
+                        strokeWidth={0.55}
+                      />
+                    </g>
+                  );
+                }
+              )}
+
+            {/* Cabinet Drawers & Shaker Door Swing Lines (supports unequal drawerHeights & doorWidths) */}
+            {showCabinets && faceCfg.drawers > 0 && faceCfg.doors === 0 && (() => {
+              const drawerSpans = computeFrontSegments(
+                bodyH,
+                Math.min(faceCfg.drawers, 6),
+                faceCfg.drawerHeights
+              );
+              let cursorY = bodyY;
+              return drawerSpans.map((dh, i) => {
+                const dy = cursorY;
+                cursorY += dh;
+                return (
+                  <g key={i}>
+                    <rect
+                      x={rx + 1.2}
+                      y={dy + 0.8}
+                      width={Math.max(2, rw - 2.4)}
+                      height={Math.max(2, dh - 1.6)}
+                      fill="none"
+                      stroke="#64748b"
+                      strokeWidth={0.45}
+                    />
+                    {/* Drawer Pull */}
+                    <line
+                      x1={rx + rw / 2 - 2.5}
+                      y1={dy + dh / 2}
+                      x2={rx + rw / 2 + 2.5}
+                      y2={dy + dh / 2}
+                      stroke="#334155"
+                      strokeWidth={0.8}
+                    />
+                  </g>
+                );
+              });
+            })()}
+
+            {showCabinets && faceCfg.doors > 0 && (() => {
+              const topDrawerCount = faceCfg.drawers > 0 ? Math.min(faceCfg.drawers, 2) : 0;
+              const customTopHeights =
+                topDrawerCount > 0 && faceCfg.drawerHeights?.length
+                  ? faceCfg.drawerHeights.slice(0, topDrawerCount)
+                  : null;
+              const topDrawerHeights = customTopHeights
+                ? customTopHeights.map((h) => Math.max(3.5, Math.min(h, bodyH * 0.45)))
+                : topDrawerCount > 0
+                  ? Array.from({ length: topDrawerCount }, () => Math.min(5.5, (bodyH * 0.35) / topDrawerCount))
+                  : [];
+              const totalTopDrawerH = topDrawerHeights.reduce((a, b) => a + b, 0);
+              const topOff = totalTopDrawerH > 0 ? totalTopDrawerH + 1.6 : 1.2;
+
+              const doorSpans = computeFrontSegments(
+                Math.max(4, rw - 2.4),
+                Math.min(faceCfg.doors, 6),
+                faceCfg.doorWidths
+              );
+              let drawerCursorY = bodyY + 0.8;
+              let doorCursorX = rx + 1.2;
+
+              return (
+                <>
+                  {/* Optional top drawer(s) above doors */}
+                  {topDrawerHeights.map((dh, i) => {
+                    const dy = drawerCursorY;
+                    drawerCursorY += dh;
+                    return (
+                      <g key={`td-${i}`}>
+                        <rect
+                          x={rx + 1.2}
+                          y={dy}
+                          width={Math.max(2, rw - 2.4)}
+                          height={Math.max(2, dh - 0.8)}
+                          fill="none"
+                          stroke="#64748b"
+                          strokeWidth={0.45}
+                        />
+                        <line
+                          x1={rx + rw / 2 - 2.5}
+                          y1={dy + (dh - 0.8) / 2}
+                          x2={rx + rw / 2 + 2.5}
+                          y2={dy + (dh - 0.8) / 2}
+                          stroke="#334155"
+                          strokeWidth={0.75}
+                        />
+                      </g>
+                    );
+                  })}
+
+                  {/* Doors (equal or custom unequal doorWidths) */}
+                  {doorSpans.map((doorW, i, arr) => {
+                    const dx = doorCursorX;
+                    doorCursorX += doorW;
+                    const dy = bodyY + topOff;
+                    const dh = Math.max(4, bodyH - topOff - 1.2);
+                    const hingeLeft =
+                      arr.length >= 2 ? i % 2 === 0 : faceCfg.hingeSide !== 'right';
+                    const apexX = hingeLeft ? dx + doorW : dx;
+                    const hingeX = hingeLeft ? dx : dx + doorW;
+                    return (
+                      <g key={`dr-${i}`}>
+                        <rect
+                          x={dx + 0.5}
+                          y={dy}
+                          width={Math.max(2, doorW - 1)}
+                          height={dh}
+                          fill="none"
+                          stroke="#64748b"
+                          strokeWidth={0.45}
+                        />
+                        <polyline
+                          points={`${hingeX},${dy} ${apexX},${dy + dh / 2} ${hingeX},${dy + dh}`}
+                          fill="none"
+                          stroke="#94a3b8"
+                          strokeWidth={0.35}
+                          strokeDasharray="1.5 1.5"
+                        />
+                      </g>
+                    );
+                  })}
+                </>
+              );
+            })()}
+
+            {/* Range Oven Front Details */}
+            {el.type === 'range' && (
+              <>
+                <rect x={rx + 2} y={ry + 1.5} width={rw - 4} height={4} fill="#334155" />
+                <rect
+                  x={rx + 3}
+                  y={ry + 9}
+                  width={rw - 6}
+                  height={rh - 15}
+                  rx={1}
+                  fill="#cbd5e1"
+                  stroke="#334155"
+                  strokeWidth={0.6}
+                />
+                <line
+                  x1={rx + 5}
+                  y1={ry + 11.5}
+                  x2={rx + rw - 5}
+                  y2={ry + 11.5}
+                  stroke="#0f172a"
+                  strokeWidth={1.1}
+                />
+              </>
+            )}
+
+            {/* Chimney Range Hood Taper */}
+            {el.type === 'range_hood' && (
+              <polygon
+                points={`${rx},${ry + rh} ${rx + rw},${ry + rh} ${rx + rw * 0.72},${ry + rh * 0.6} ${rx + rw * 0.72},${ry} ${rx + rw * 0.28},${ry} ${rx + rw * 0.28},${ry + rh * 0.6}`}
+                fill="#cbd5e1"
+                stroke="#334155"
+                strokeWidth={0.75}
+              />
+            )}
+
+            {/* Refrigerator French Doors + Bottom Freezer */}
+            {el.type === 'refrigerator' && (
+              <>
+                <line
+                  x1={rx + rw / 2}
+                  y1={ry + 1}
+                  x2={rx + rw / 2}
+                  y2={ry + rh * 0.65}
+                  stroke="#475569"
+                  strokeWidth={0.6}
+                />
+                <line
+                  x1={rx + 1}
+                  y1={ry + rh * 0.65}
+                  x2={rx + rw - 1}
+                  y2={ry + rh * 0.65}
+                  stroke="#475569"
+                  strokeWidth={0.7}
+                />
+              </>
+            )}
+
+            {/* Code Label (+ subtle face finish label on island back elevation) */}
+            <text
+              x={rx + rw / 2}
+              y={ry + rh / 2 + (isBackFace ? -0.5 : 1.5)}
+              textAnchor="middle"
+              fontSize={3.6}
+              fontFamily="ui-monospace, monospace"
+              fontWeight={700}
+              fill={isSelected ? '#b45309' : '#0f172a'}
+              pointerEvents="none"
+            >
+              {el.code}
+            </text>
+            {isBackFace && (
+              <text
+                x={rx + rw / 2}
+                y={ry + rh / 2 + 4}
+                textAnchor="middle"
+                fontSize={2.6}
+                fontFamily="ui-monospace, monospace"
+                fill="#64748b"
+                pointerEvents="none"
+              >
+                {faceCfg.style === 'plain_panel'
+                  ? 'PLAIN FINISHED PANEL'
+                  : faceCfg.style === 'wainscoting'
+                    ? 'WAINSCOT PANEL'
+                    : faceCfg.style === 'open_shelving'
+                      ? 'OPEN SHELVING'
+                      : `${faceCfg.doors}D / ${faceCfg.drawers}DRW BACK`}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {/* Projected MEP Items at exact AFF height */}
+      {showMep &&
+        data.mep.map((pm) => {
+          const cx = padLeft + pm.x;
+          const cy = toSvgY(pm.y);
+          const color =
+            pm.item.category === 'electrical'
+              ? '#d97706'
+              : pm.item.category === 'lighting'
+                ? '#7c3aed'
+                : pm.item.category === 'plumbing'
+                  ? '#0284c7'
+                  : '#dc2626';
+          return (
+            <g
+              key={pm.item.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect({ kind: 'mep', id: pm.item.id });
+              }}
+              className="cursor-pointer"
+            >
+              <circle cx={cx} cy={cy} r={2.4} fill="#ffffff" stroke={color} strokeWidth={0.75} />
+              <text
+                x={cx}
+                y={cy - 3.5}
+                textAnchor="middle"
+                fontSize={2.8}
+                fontFamily="ui-monospace, monospace"
+                fontWeight={700}
+                fill={color}
+              >
+                {pm.item.label} (+{formatShortDim(pm.y, units)})
+              </text>
+            </g>
+          );
+        })}
+
+      {/* Ground / Finished Floor Line */}
+      <line
+        x1={padLeft - 10}
+        y1={toSvgY(0)}
+        x2={padLeft + wallW + 10}
+        y2={toSvgY(0)}
+        stroke="#0f172a"
+        strokeWidth={1.8}
+      />
+
+      {/* Horizontal Dimension Chains */}
+      {!compact && (
+        <g pointerEvents="none">
+          {/* Tier 1: Individual base cabinet widths */}
+          {data.horizontalDimensions
+            .filter((d) => d.tier === 1)
+            .map((d, idx) => {
+              const y = toSvgY(0) + 12;
+              return (
+                <g key={idx}>
+                  <line
+                    x1={padLeft + d.x1}
+                    y1={y}
+                    x2={padLeft + d.x2}
+                    y2={y}
+                    stroke="#64748b"
+                    strokeWidth={0.45}
+                  />
+                  <line
+                    x1={padLeft + d.x1}
+                    y1={toSvgY(0) + 2}
+                    x2={padLeft + d.x1}
+                    y2={y + 3}
+                    stroke="#94a3b8"
+                    strokeWidth={0.35}
+                  />
+                  <line
+                    x1={padLeft + d.x2}
+                    y1={toSvgY(0) + 2}
+                    x2={padLeft + d.x2}
+                    y2={y + 3}
+                    stroke="#94a3b8"
+                    strokeWidth={0.35}
+                  />
+                  <text
+                    x={padLeft + (d.x1 + d.x2) / 2}
+                    y={y - 2}
+                    textAnchor="middle"
+                    fontSize={3.4}
+                    fontFamily="ui-monospace, monospace"
+                    fill="#334155"
+                  >
+                    {formatShortDim(d.x2 - d.x1, units)}
+                  </text>
+                </g>
+              );
+            })}
+
+          {/* Tier 2: Overall Wall Length */}
+          <line
+            x1={padLeft}
+            y1={toSvgY(0) + 24}
+            x2={padLeft + wallW}
+            y2={toSvgY(0) + 24}
+            stroke="#0f172a"
+            strokeWidth={0.6}
+          />
+          <rect
+            x={padLeft + wallW / 2 - 16}
+            y={toSvgY(0) + 20}
+            width={32}
+            height={8}
+            fill="#faf9f6"
+          />
+          <text
+            x={padLeft + wallW / 2}
+            y={toSvgY(0) + 25.5}
+            textAnchor="middle"
+            fontSize={4.6}
+            fontFamily="ui-monospace, monospace"
+            fontWeight={700}
+            fill="#0f172a"
+          >
+            {formatArchDim(wallW, units)}
+          </text>
+        </g>
+      )}
+
+      {/* Review Pins on this Elevation */}
+      {pins.map((pin) => {
+        const isSelected = selection?.kind === 'annotation' && selection.id === pin.id;
+        return (
+          <g
+            key={pin.id}
+            transform={`translate(${padLeft + pin.x}, ${toSvgY(pin.y)})`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect({ kind: 'annotation', id: pin.id });
+            }}
+            className="cursor-pointer"
+          >
+            <circle
+              cx={0}
+              cy={0}
+              r={isSelected ? 5.2 : 4.2}
+              fill={pin.status === 'resolved' ? '#10b981' : '#f97316'}
+              stroke="#ffffff"
+              strokeWidth={0.9}
+            />
+            <text
+              x={0}
+              y={1.5}
+              textAnchor="middle"
+              fontSize={3.8}
+              fontFamily="ui-monospace, monospace"
+              fontWeight={800}
+              fill="#ffffff"
+            >
+              {pin.number}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
+  project,
+  option,
+  activeWallId,
+  onSelectWall,
+  selection,
+  onSelect,
+  onDropElevationPin,
+  showMep,
+  readOnly = false,
+  compact = false,
+}) => {
+  const [gridMode, setGridMode] = useState(false);
+  const [pinMode, setPinMode] = useState(false);
+
+  const targets = useMemo(
+    () => listElevationTargets(project.room, option),
+    [project.room, option]
+  );
+
+  const activeData = useMemo(
+    () => projectWallElevation(project.room, option, activeWallId),
+    [project.room, option, activeWallId]
+  );
+
+  const allFourData = useMemo(
+    () =>
+      targets
+        .slice(0, 4)
+        .map((t) => projectWallElevation(project.room, option, t.id))
+        .filter((d): d is WallElevationData => Boolean(d)),
+    [project.room, option, targets]
+  );
+
+  return (
+    <div className="flex-1 h-full flex flex-col bg-[#faf9f6] overflow-hidden">
+      {/* Elevation Target Strip */}
+      {!compact && (
+        <div className="no-print h-11 px-3 bg-[#151b24] border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {targets.map((t) => {
+              const active = !gridMode && t.id === activeData?.target.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => {
+                    setGridMode(false);
+                    onSelectWall(t.id);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition ${
+                    active
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                  }`}
+                >
+                  <span className="font-mono-arch font-bold">{t.code}</span>
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!readOnly && !gridMode && (
+              <button
+                onClick={() => setPinMode((p) => !p)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border transition ${
+                  pinMode
+                    ? 'bg-orange-500 text-slate-950 border-orange-400'
+                    : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-orange-400/60'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>{pinMode ? 'Click Elevation...' : 'Drop Pin'}</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => setGridMode((g) => !g)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition ${
+                gridMode
+                  ? 'bg-sky-500/20 border-sky-500/50 text-sky-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+              }`}
+            >
+              {gridMode ? <Square className="w-3.5 h-3.5" /> : <Grid2X2 className="w-3.5 h-3.5" />}
+              <span>{gridMode ? 'Single Wall' : '2×2 All Walls'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Elevation Viewport */}
+      {gridMode && !compact ? (
+        <div className="flex-1 grid grid-cols-2 grid-rows-2 gap-3 p-3 overflow-auto bg-slate-200/70">
+          {allFourData.map((d) => (
+            <div
+              key={d.target.id}
+              onClick={() => {
+                onSelectWall(d.target.id);
+                setGridMode(false);
+              }}
+              className="bg-[#faf9f6] border border-slate-300 rounded-lg overflow-hidden flex flex-col cursor-pointer hover:border-amber-500 transition shadow-sm"
+            >
+              <div className="px-3 py-1.5 bg-slate-900 text-slate-100 flex items-center justify-between text-xs font-mono-arch">
+                <span>
+                  ELEV {d.target.code} — {d.target.label.toUpperCase()}
+                </span>
+                <span className="text-slate-400">
+                  {formatArchDim(d.target.length, project.meta.units)}
+                </span>
+              </div>
+              <div className="flex-1 p-1 min-h-0">
+                <SingleElevationSvg
+                  project={project}
+                  option={option}
+                  data={d}
+                  selection={selection}
+                  onSelect={onSelect}
+                  pinMode={false}
+                  onDropPin={onDropElevationPin}
+                  showMep={showMep}
+                  compact
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="flex-1 flex flex-col p-3 overflow-hidden">
+          {activeData && (
+            <>
+              <div className="flex items-center justify-between px-2 pb-1.5 text-xs text-slate-600 font-mono-arch">
+                <span className="font-bold text-slate-900">
+                  INTERIOR ELEVATION {activeData.target.code} —{' '}
+                  {activeData.target.label.toUpperCase()}
+                </span>
+                <span>
+                  {formatArchDim(activeData.target.length, project.meta.units)} W ×{' '}
+                  {formatArchDim(activeData.target.ceilingHeight, project.meta.units)} CLG ·{' '}
+                  {activeData.elements.filter((e) => !e.isReturnProfile).length} units
+                </span>
+              </div>
+              <div className="flex-1 min-h-0 border border-slate-300/90 rounded-lg overflow-hidden shadow-inner">
+                <SingleElevationSvg
+                  project={project}
+                  option={option}
+                  data={activeData}
+                  selection={selection}
+                  onSelect={onSelect}
+                  pinMode={pinMode}
+                  onDropPin={(wid, x, y) => {
+                    onDropElevationPin(wid, x, y);
+                    setPinMode(false);
+                  }}
+                  showMep={showMep}
+                  compact={compact}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
