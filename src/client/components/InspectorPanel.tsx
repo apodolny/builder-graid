@@ -3,15 +3,58 @@ import { RotateCw, Trash2 } from 'lucide-react';
 import type {
   BackFaceStyle,
   DesignOption,
+  DoorStyle,
   KitchenElement,
+  MaterialSpec,
   MepItem,
   Opening,
+  OptionMaterials,
   Project,
   Rotation,
+  SurfacePattern,
   UnitSystem,
 } from '@shared/schema';
 import { formatShortDim, parseDimension } from '@shared/units';
+import { resolveOptionMaterials } from '../three/buildKitchenScene';
 import type { SelectionTarget } from './PlanCanvas';
+
+const CABINET_PATTERNS: Array<{ value: SurfacePattern; label: string }> = [
+  { value: 'wood_oak', label: 'Rift Oak' },
+  { value: 'wood_walnut', label: 'Walnut' },
+  { value: 'wood_maple', label: 'Maple' },
+  { value: 'wood_ash', label: 'Ash' },
+  { value: 'solid', label: 'Painted / Solid' },
+];
+
+const STONE_PATTERNS: Array<{ value: SurfacePattern; label: string }> = [
+  { value: 'stone_quartzite', label: 'Quartzite' },
+  { value: 'stone_marble', label: 'Marble' },
+  { value: 'stone_soapstone', label: 'Soapstone' },
+  { value: 'stone_concrete', label: 'Concrete' },
+  { value: 'solid', label: 'Solid' },
+];
+
+const TILE_PATTERNS: Array<{ value: SurfacePattern; label: string }> = [
+  { value: 'tile_zellige', label: 'Zellige' },
+  { value: 'tile_square', label: 'Square Grid' },
+  { value: 'tile_subway', label: 'Subway' },
+  { value: 'tile_herringbone', label: 'Herringbone' },
+  { value: 'tile_slab', label: 'Full Slab' },
+];
+
+const FLOOR_PATTERNS: Array<{ value: SurfacePattern; label: string }> = [
+  { value: 'floor_oak_plank', label: 'Oak Plank' },
+  { value: 'floor_walnut_plank', label: 'Walnut Plank' },
+  { value: 'floor_herringbone', label: 'Herringbone' },
+  { value: 'floor_terrazzo', label: 'Terrazzo' },
+  { value: 'floor_slate', label: 'Slate Tile' },
+  { value: 'solid', label: 'Solid' },
+];
+
+function toHexColor(c: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c;
+  return '#d4b48c';
+}
 
 interface DimInputProps {
   label: string;
@@ -377,8 +420,119 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       }
                     />
                   )}
+
+                  {selectedEl.doors > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div>
+                        <label className="text-[10px] font-mono-arch uppercase text-slate-400 block mb-1">
+                          Door Style
+                        </label>
+                        <select
+                          value={selectedEl.doorStyle ?? 'shaker'}
+                          onChange={(e) =>
+                            onUpdateElement(selectedEl.id, {
+                              doorStyle: e.target.value as DoorStyle,
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                        >
+                          <option value="shaker">Shaker (Recessed Panel)</option>
+                          <option value="solid">Flat Slab (Solid)</option>
+                          <option value="glass">Clear Glass Display</option>
+                          <option value="reeded_glass">Reeded / Fluted Glass</option>
+                          <option value="mullion_glass">Mullion Glass</option>
+                          <option value="open">Open Display Shelves</option>
+                        </select>
+                      </div>
+
+                      {(selectedEl.doorStyle === 'glass' ||
+                        selectedEl.doorStyle === 'reeded_glass' ||
+                        selectedEl.doorStyle === 'mullion_glass' ||
+                        selectedEl.doorStyle === 'open') && (
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs text-slate-300">Interior Display Light</label>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedEl.interiorLight)}
+                            onChange={(e) =>
+                              onUpdateElement(selectedEl.id, {
+                                interiorLight: e.target.checked,
+                              })
+                            }
+                            className="accent-amber-500"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
+
+              {(selectedEl.type === 'refrigerator' ||
+                selectedEl.type === 'dishwasher' ||
+                selectedEl.type === 'microwave_drawer' ||
+                selectedEl.type === 'wine_cooler') && (
+                <div className="flex items-center justify-between pt-1">
+                  <label className="text-xs text-slate-300">Panel-Ready Cabinetry Front</label>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedEl.panelReady)}
+                    onChange={(e) =>
+                      onUpdateElement(selectedEl.id, { panelReady: e.target.checked })
+                    }
+                    className="accent-amber-500"
+                  />
+                </div>
+              )}
+
+              <div className="border-t border-slate-800/80 pt-2.5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono-arch uppercase text-slate-400">
+                    Element Material Override
+                  </span>
+                  {selectedEl.material && (
+                    <button
+                      onClick={() => onUpdateElement(selectedEl.id, { material: undefined })}
+                      className="text-[10px] text-amber-400 hover:underline"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={toHexColor(selectedEl.material?.color ?? '#caa77b')}
+                    onChange={(e) =>
+                      onUpdateElement(selectedEl.id, {
+                        material: { ...(selectedEl.material ?? {}), color: e.target.value },
+                      })
+                    }
+                    className="w-7 h-6 rounded border border-slate-700 bg-slate-900 cursor-pointer shrink-0"
+                  />
+                  <select
+                    value={selectedEl.material?.pattern ?? ''}
+                    onChange={(e) =>
+                      onUpdateElement(selectedEl.id, {
+                        material: e.target.value
+                          ? {
+                              ...(selectedEl.material ?? {}),
+                              pattern: e.target.value as SurfacePattern,
+                            }
+                          : undefined,
+                      })
+                    }
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200"
+                  >
+                    <option value="">Inherit Option Material</option>
+                    {[...CABINET_PATTERNS, ...STONE_PATTERNS].map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
               {selectedEl.category === 'island' && (
                 <div className="border-t border-slate-800/80 pt-2.5 space-y-2">
@@ -750,6 +904,100 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200"
                 />
               </div>
+            </div>
+
+            <div className="border-t border-slate-800 pt-3 space-y-2">
+              <div className="text-[10px] font-mono-arch uppercase text-amber-400 tracking-wider">
+                3D Surface Materials
+              </div>
+              {(() => {
+                const resolved = resolveOptionMaterials(option);
+                const updateSurface = (key: keyof OptionMaterials, patch: Partial<MaterialSpec>) => {
+                  const cur = option.finishPalette.materials ?? {};
+                  onUpdateOption({
+                    finishPalette: {
+                      ...option.finishPalette,
+                      materials: {
+                        ...cur,
+                        [key]: { ...(cur[key] ?? {}), ...patch },
+                      },
+                    },
+                  });
+                };
+
+                const rows: Array<{
+                  key: keyof OptionMaterials;
+                  label: string;
+                  patterns: Array<{ value: SurfacePattern; label: string }>;
+                }> = [
+                  { key: 'baseCabinets', label: 'Base Cabinets', patterns: CABINET_PATTERNS },
+                  { key: 'upperCabinets', label: 'Upper Cabinets', patterns: CABINET_PATTERNS },
+                  { key: 'tallCabinets', label: 'Tall / Pantry', patterns: CABINET_PATTERNS },
+                  { key: 'island', label: 'Island', patterns: CABINET_PATTERNS },
+                  { key: 'shelves', label: 'Open Shelves', patterns: CABINET_PATTERNS },
+                  { key: 'toeKicks', label: 'Toe Kicks', patterns: CABINET_PATTERNS },
+                  { key: 'countertops', label: 'Countertops', patterns: STONE_PATTERNS },
+                  { key: 'backsplash', label: 'Backsplash Tile', patterns: TILE_PATTERNS },
+                  { key: 'floor', label: 'Flooring', patterns: FLOOR_PATTERNS },
+                ];
+
+                return (
+                  <div className="space-y-1.5">
+                    {rows.map((r) => {
+                      const spec = resolved[r.key];
+                      return (
+                        <div key={r.key} className="grid grid-cols-[1fr_auto_108px] items-center gap-1.5">
+                          <span className="text-[11px] text-slate-300 truncate">{r.label}</span>
+                          <input
+                            type="color"
+                            title={`${r.label} color`}
+                            value={toHexColor(spec.color)}
+                            onChange={(e) => updateSurface(r.key, { color: e.target.value })}
+                            className="w-6 h-6 rounded border border-slate-700 bg-slate-900 cursor-pointer"
+                          />
+                          <select
+                            value={spec.pattern}
+                            onChange={(e) =>
+                              updateSurface(r.key, {
+                                pattern: e.target.value as SurfacePattern,
+                              })
+                            }
+                            className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[10.5px] text-slate-200"
+                          >
+                            {r.patterns.map((p) => (
+                              <option key={p.value} value={p.value}>
+                                {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div className="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded px-2 py-1">
+                        <span className="text-[10.5px] text-slate-400">Wall Paint</span>
+                        <input
+                          type="color"
+                          value={toHexColor(resolved.walls.color)}
+                          onChange={(e) => updateSurface('walls', { color: e.target.value, pattern: 'solid' })}
+                          className="w-5 h-5 rounded border border-slate-700 bg-slate-900 cursor-pointer"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded px-2 py-1">
+                        <span className="text-[10.5px] text-slate-400">Grout</span>
+                        <input
+                          type="color"
+                          value={toHexColor(resolved.backsplash.secondaryColor)}
+                          onChange={(e) =>
+                            updateSurface('backsplash', { secondaryColor: e.target.value })
+                          }
+                          className="w-5 h-5 rounded border border-slate-700 bg-slate-900 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {project.options.length > 1 && (

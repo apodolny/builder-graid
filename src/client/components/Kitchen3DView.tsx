@@ -24,9 +24,13 @@ import {
   type RenderStyle3D,
 } from '../three/buildKitchenScene';
 
+import type { SelectionTarget } from './PlanCanvas';
+
 interface Kitchen3DViewProps {
   project: Project;
   option: DesignOption;
+  selection?: SelectionTarget;
+  onSelect?: (sel: SelectionTarget) => void;
 }
 
 type CameraMode = 'orbit' | 'walk';
@@ -88,8 +92,15 @@ function findSafeWalkSpot(
   return { x: roomW / 2, z: roomD / 2 };
 }
 
-export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({ project, option }) => {
+export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
+  project,
+  option,
+  selection,
+  onSelect,
+}) => {
   const mountRef = useRef<HTMLDivElement>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [renderStyle, setRenderStyle] = useState<RenderStyle3D>('realistic');
@@ -319,12 +330,19 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({ project, option })
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Pointer drag-look in Walkthrough mode
+    // Pointer drag-look in Walkthrough mode + click-to-select Raycaster in Orbit mode
     const domEl = renderer.domElement;
+    const raycaster = new THREE.Raycaster();
+    const orbitClickStart = { x: 0, y: 0 };
+
     const onPointerDown = (e: PointerEvent) => {
-      if (cameraModeRef.current !== 'walk') return;
-      lookDragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
-      domEl.setPointerCapture?.(e.pointerId);
+      if (cameraModeRef.current === 'walk') {
+        lookDragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
+        domEl.setPointerCapture?.(e.pointerId);
+      } else {
+        orbitClickStart.x = e.clientX;
+        orbitClickStart.y = e.clientY;
+      }
     };
     const onPointerMove = (e: PointerEvent) => {
       if (cameraModeRef.current !== 'walk' || !lookDragRef.current.active) return;
@@ -339,8 +357,29 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({ project, option })
         Math.min(1.15, walkPoseRef.current.pitch - dy * sens)
       );
     };
-    const onPointerUp = () => {
-      lookDragRef.current.active = false;
+    const onPointerUp = (e: PointerEvent) => {
+      if (cameraModeRef.current === 'walk') {
+        lookDragRef.current.active = false;
+        return;
+      }
+      // Click-to-select element in Orbit mode (only if user didn't drag to orbit)
+      if (
+        e.button === 0 &&
+        onSelectRef.current &&
+        builtRef.current &&
+        Math.hypot(e.clientX - orbitClickStart.x, e.clientY - orbitClickStart.y) < 5
+      ) {
+        const rect = domEl.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        raycaster.setFromCamera(ndc, camera);
+        const hits = raycaster.intersectObjects(builtRef.current.selectableMeshes, true);
+        const hitElId = hits.find((h) => typeof h.object.userData?.elementId === 'string')?.object
+          .userData.elementId as string | undefined;
+        onSelectRef.current(hitElId ? { kind: 'element', id: hitElId } : null);
+      }
     };
     domEl.addEventListener('pointerdown', onPointerDown);
     domEl.addEventListener('pointermove', onPointerMove);
@@ -484,7 +523,8 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({ project, option })
       scene.background = new THREE.Color(lightingMood === 'evening' ? 0x11161f : 0xdbe7f3);
     }
 
-    const built = buildKitchenScene(project, option, renderStyle, lightingMood);
+    const selectedElId = selection?.kind === 'element' ? selection.id : undefined;
+    const built = buildKitchenScene(project, option, renderStyle, lightingMood, selectedElId);
     builtRef.current = built;
     scene.add(built.root);
 
@@ -500,7 +540,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({ project, option })
       controls.target.set(built.roomCenter.x, 2.6, built.roomCenter.z);
       controls.update();
     }
-  }, [project, option, renderStyle, lightingMood]);
+  }, [project, option, renderStyle, lightingMood, selection]);
 
   const presets: Array<{ id: ViewPreset; label: string }> = [
     { id: 'dollhouse', label: 'Dollhouse' },

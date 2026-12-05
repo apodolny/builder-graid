@@ -6,6 +6,8 @@ import { analyzeOption } from '../src/shared/analysis.js';
 import { compareOptions } from '../src/shared/diff.js';
 import {
   computeFrontSegments,
+  isCountertopOnlyElement,
+  isFloatingShelfElement,
   listElevationTargets,
   projectWallElevation,
 } from '../src/shared/geometry.js';
@@ -173,6 +175,47 @@ describe('Starter Project, Elevations, NKBA Analysis & Diffs', () => {
     expect(equalSpans).toEqual([10, 10, 10]);
   });
 
+  it('identifies countertop-only slabs and floating shelves cleanly (both first-class and thin legacy elements)', () => {
+    const slab = {
+      id: 'ct1',
+      code: 'ISL-TOP98',
+      name: 'Island countertop',
+      category: 'island' as const,
+      type: 'island_base' as const,
+      x: 0,
+      y: 0,
+      width: 98,
+      depth: 41,
+      height: 1.5,
+      elevation: 34.5,
+      rotation: 180 as const,
+      doors: 0,
+      drawers: 0,
+      hingeSide: 'none' as const,
+      countertop: true,
+    };
+    const shelf = {
+      id: 'sh1',
+      code: 'SHELF61.5',
+      name: 'Open oak shelf',
+      category: 'upper_cabinet' as const,
+      type: 'upper' as const,
+      x: 0,
+      y: 0,
+      width: 61.5,
+      depth: 12,
+      height: 1.5,
+      elevation: 54,
+      rotation: 0 as const,
+      doors: 2,
+      drawers: 0,
+      hingeSide: 'both' as const,
+      countertop: false,
+    };
+    expect(isCountertopOnlyElement(slab)).toBe(true);
+    expect(isFloatingShelfElement(shelf)).toBe(true);
+  });
+
   it('evaluates NKBA compliance, schedules, and costs for all 3 starter options', () => {
     for (const opt of [optA, optB, optC]) {
       const analysis = analyzeOption(project, opt);
@@ -312,6 +355,64 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       (e: { element: { id: string } }) => e.element.id === cooktopAdd.added.id
     );
     expect(cooktopProj.faceConfig.drawerHeights).toEqual([8, 18]);
+
+    // 3d. Configure separate 3D materials, panel-ready appliance, reeded-glass display upper, and countertop-only slab via MCP
+    const matRes = parseText(
+      await registry.callTool('update_option_materials', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        materials: {
+          baseCabinets: { color: '#caa77b', pattern: 'wood_oak' },
+          upperCabinets: { color: '#caa77b', pattern: 'wood_oak' },
+          island: { color: '#6f523b', pattern: 'wood_walnut' },
+          shelves: { color: '#caa77b', pattern: 'wood_oak' },
+          toeKicks: { color: '#8d6b43', pattern: 'wood_oak' },
+          backsplash: { color: '#f5f1e8', secondaryColor: '#d4ccc0', pattern: 'tile_square' },
+          floor: { color: '#c6a77f', pattern: 'floor_herringbone' },
+        },
+      })
+    );
+    expect(matRes.finishPalette.materials.upperCabinets.pattern).toBe('wood_oak');
+    expect(matRes.finishPalette.materials.floor.pattern).toBe('floor_herringbone');
+    expect(matRes.finishPalette.materials.backsplash.pattern).toBe('tile_square');
+
+    const reededAdd = parseText(
+      await registry.callTool('add_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        catalogKey: 'upper_reeded_30x36',
+        x: '60"',
+        y: '0"',
+        rotation: 0,
+        wallId: 'wall-north',
+      })
+    );
+    expect(reededAdd.added.doorStyle).toBe('reeded_glass');
+    expect(reededAdd.added.interiorLight).toBe(true);
+
+    const slabAdd = parseText(
+      await registry.callTool('add_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        catalogKey: 'countertop_slab_72',
+        x: '40"',
+        y: '68"',
+        waterfallSides: ['left', 'right'],
+      })
+    );
+    expect(slabAdd.added.type).toBe('countertop_slab');
+    expect(slabAdd.added.waterfallSides).toEqual(['left', 'right']);
+
+    const fridge = clonedOpt.elements.find((e) => e.type === 'refrigerator')!;
+    const prRes = parseText(
+      await registry.callTool('update_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        elementId: fridge.id,
+        panelReady: true,
+      })
+    );
+    expect(prRes.updated.panelReady).toBe(true);
 
     // 4. Auto-generate MEP & analyze
     const mepRes = parseText(

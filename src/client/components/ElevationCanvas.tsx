@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Grid2X2, MapPin, Square } from 'lucide-react';
 import {
   computeFrontSegments,
+  isCountertopOnlyElement,
+  isFloatingShelfElement,
   listElevationTargets,
   projectWallElevation,
   type WallElevationData,
@@ -243,6 +245,56 @@ const SingleElevationSvg: React.FC<{
           el.category === 'tall_cabinet' ||
           el.category === 'corner_cabinet' ||
           el.category === 'island';
+
+        // Pure countertop slab (no carcass, no toe-kick)
+        if (isCountertopOnlyElement(el)) {
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={Math.max(1.2, rh)}
+                fill="#78716c"
+                stroke={isSelected ? '#d97706' : '#1e293b'}
+                strokeWidth={isSelected ? 1.1 : 0.55}
+              />
+            </g>
+          );
+        }
+
+        // Floating open shelf (solid wood plank, no doors/pulls)
+        if (isFloatingShelfElement(el)) {
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={Math.max(1.2, rh)}
+                fill="#e7d7bf"
+                stroke={isSelected ? '#d97706' : '#785a38'}
+                strokeWidth={isSelected ? 1.1 : 0.65}
+              />
+            </g>
+          );
+        }
 
         // Crisp architectural counter stool silhouette on seating-side elevations
         if (el.category === 'seating') {
@@ -603,16 +655,21 @@ const SingleElevationSvg: React.FC<{
                     );
                   })}
 
-                  {/* Doors (equal or custom unequal doorWidths) */}
+                  {/* Doors (equal or custom unequal doorWidths + glass/reeded/mullion/open styles) */}
                   {doorSpans.map((doorW, i, arr) => {
                     const dx = doorCursorX;
                     doorCursorX += doorW;
                     const dy = bodyY + topOff;
                     const dh = Math.max(4, bodyH - topOff - 1.2);
+                    const dStyle = faceCfg.doorStyle ?? 'shaker';
                     const hingeLeft =
                       arr.length >= 2 ? i % 2 === 0 : faceCfg.hingeSide !== 'right';
                     const apexX = hingeLeft ? dx + doorW : dx;
                     const hingeX = hingeLeft ? dx : dx + doorW;
+                    const innerX = dx + 1.8;
+                    const innerY = dy + 1.6;
+                    const innerW = Math.max(1, doorW - 3.6);
+                    const innerH = Math.max(2, dh - 3.2);
                     return (
                       <g key={`dr-${i}`}>
                         <rect
@@ -620,17 +677,117 @@ const SingleElevationSvg: React.FC<{
                           y={dy}
                           width={Math.max(2, doorW - 1)}
                           height={dh}
-                          fill="none"
+                          fill={
+                            dStyle === 'glass' || dStyle === 'mullion_glass'
+                              ? '#e0f2fe'
+                              : dStyle === 'reeded_glass'
+                                ? '#eef6fa'
+                                : 'none'
+                          }
+                          fillOpacity={dStyle === 'solid' || dStyle === 'shaker' ? 0 : 0.55}
                           stroke="#64748b"
                           strokeWidth={0.45}
                         />
-                        <polyline
-                          points={`${hingeX},${dy} ${apexX},${dy + dh / 2} ${hingeX},${dy + dh}`}
-                          fill="none"
-                          stroke="#94a3b8"
-                          strokeWidth={0.35}
-                          strokeDasharray="1.5 1.5"
-                        />
+                        {/* Glass / Reeded-glass / Mullion-glass interior detail */}
+                        {(dStyle === 'glass' || dStyle === 'mullion_glass') && (
+                          <>
+                            <rect
+                              x={innerX}
+                              y={innerY}
+                              width={innerW}
+                              height={innerH}
+                              fill="none"
+                              stroke="#0284c7"
+                              strokeWidth={0.35}
+                            />
+                            <line
+                              x1={innerX + innerW * 0.2}
+                              y1={innerY + innerH * 0.35}
+                              x2={innerX + innerW * 0.45}
+                              y2={innerY + innerH * 0.15}
+                              stroke="#38bdf8"
+                              strokeWidth={0.35}
+                            />
+                          </>
+                        )}
+                        {dStyle === 'mullion_glass' && (
+                          <>
+                            <line
+                              x1={innerX + innerW / 2}
+                              y1={innerY}
+                              x2={innerX + innerW / 2}
+                              y2={innerY + innerH}
+                              stroke="#64748b"
+                              strokeWidth={0.4}
+                            />
+                            <line
+                              x1={innerX}
+                              y1={innerY + innerH / 2}
+                              x2={innerX + innerW}
+                              y2={innerY + innerH / 2}
+                              stroke="#64748b"
+                              strokeWidth={0.4}
+                            />
+                          </>
+                        )}
+                        {dStyle === 'reeded_glass' && (
+                          <>
+                            <rect
+                              x={innerX}
+                              y={innerY}
+                              width={innerW}
+                              height={innerH}
+                              fill="none"
+                              stroke="#64748b"
+                              strokeWidth={0.35}
+                            />
+                            {Array.from({ length: Math.max(3, Math.min(8, Math.floor(innerW / 1.8))) }).map(
+                              (_, fi, farr) => {
+                                const fx = innerX + ((fi + 1) / (farr.length + 1)) * innerW;
+                                return (
+                                  <line
+                                    key={fi}
+                                    x1={fx}
+                                    y1={innerY}
+                                    x2={fx}
+                                    y2={innerY + innerH}
+                                    stroke="#94a3b8"
+                                    strokeWidth={0.3}
+                                  />
+                                );
+                              }
+                            )}
+                          </>
+                        )}
+                        {dStyle === 'open' && (
+                          <>
+                            <line
+                              x1={dx + 1}
+                              y1={dy + dh * 0.34}
+                              x2={dx + doorW - 1}
+                              y2={dy + dh * 0.34}
+                              stroke="#64748b"
+                              strokeWidth={0.45}
+                            />
+                            <line
+                              x1={dx + 1}
+                              y1={dy + dh * 0.67}
+                              x2={dx + doorW - 1}
+                              y2={dy + dh * 0.67}
+                              stroke="#64748b"
+                              strokeWidth={0.45}
+                            />
+                          </>
+                        )}
+                        {dStyle !== 'open' && (
+                          <polyline
+                            points={`${hingeX},${dy} ${apexX},${dy + dh / 2} ${hingeX},${dy + dh}`}
+                            fill="none"
+                            stroke="#94a3b8"
+                            strokeWidth={0.35}
+                            strokeDasharray="1.5 1.5"
+                          />
+                        )}
                       </g>
                     );
                   })}

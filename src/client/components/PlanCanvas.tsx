@@ -518,7 +518,14 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
           {/* Base Cabinets, Tall Cabinets, Islands, Appliances, Fixtures, Seating */}
           {layers.baseCabinets &&
             option.elements.map((el) => {
-              if (el.category === 'upper_cabinet' || el.type === 'range_hood') return null;
+              if (
+                el.category === 'upper_cabinet' ||
+                el.category === 'shelf' ||
+                el.category === 'countertop' ||
+                el.type === 'range_hood'
+              ) {
+                return null;
+              }
               const fp = getElementFootprint(el);
               const isSelected = selection?.kind === 'element' && selection.id === el.id;
 
@@ -687,10 +694,16 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               );
             })}
 
-          {/* Upper Cabinets & Range Hoods (dashed line architectural convention) */}
+          {/* Upper Cabinets, Floating Shelves & Range Hoods (dashed line architectural convention) */}
           {layers.upperCabinets &&
             option.elements.map((el) => {
-              if (el.category !== 'upper_cabinet' && el.type !== 'range_hood') return null;
+              if (
+                el.category !== 'upper_cabinet' &&
+                el.category !== 'shelf' &&
+                el.type !== 'range_hood'
+              ) {
+                return null;
+              }
               const fp = getElementFootprint(el);
               const isSelected = selection?.kind === 'element' && selection.id === el.id;
               return (

@@ -5,9 +5,20 @@ import {
   getEffectiveWalls,
   getElementFootprint,
   getWallLength,
+  isCountertopOnlyElement,
+  isFloatingShelfElement,
   resolveElementFaceConfig,
 } from '@shared/geometry';
-import type { DesignOption, KitchenElement, Opening, Project, Wall } from '@shared/schema';
+import type {
+  DesignOption,
+  DoorStyle,
+  KitchenElement,
+  MaterialSpec,
+  Opening,
+  Project,
+  SurfacePattern,
+  Wall,
+} from '@shared/schema';
 
 export const IN_TO_FT = 1 / 12;
 
@@ -35,6 +46,7 @@ export interface BuiltKitchenScene {
   cutawayWalls: CutawayWallRef[];
   ceilingGroup: THREE.Group;
   mepLightingGroup: THREE.Group;
+  selectableMeshes: THREE.Object3D[];
   ambientLight: THREE.AmbientLight;
   hemiLight: THREE.HemisphereLight;
   sunLight: THREE.DirectionalLight;
@@ -47,48 +59,62 @@ export interface BuiltKitchenScene {
 
 // ==================== PROCEDURAL CANVAS TEXTURES ====================
 
-function makeWoodTexture(baseHex: string, grainHex: string, horizontal = false): THREE.CanvasTexture {
+function createCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  return { canvas, ctx };
+}
+
+function makeWoodTexture(
+  baseHex: string,
+  grainHex: string,
+  scale = 1
+): THREE.CanvasTexture | undefined {
+  const c = createCanvas(256, 256);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
 
   ctx.strokeStyle = grainHex;
-  ctx.globalAlpha = 0.18;
-  for (let i = 0; i < 64; i++) {
-    ctx.lineWidth = 0.8 + (i % 3) * 0.6;
+  ctx.globalAlpha = 0.2;
+  for (let i = 0; i < 72; i++) {
+    ctx.lineWidth = 0.7 + (i % 3) * 0.55;
     ctx.beginPath();
-    if (horizontal) {
-      const y = (i / 64) * 256;
-      ctx.moveTo(0, y);
-      ctx.bezierCurveTo(85, y + Math.sin(i) * 3, 170, y - Math.cos(i) * 3, 256, y);
-    } else {
-      const x = (i / 64) * 256;
-      ctx.moveTo(x, 0);
-      ctx.bezierCurveTo(x + Math.sin(i) * 3, 85, x - Math.cos(i) * 3, 170, x, 256);
-    }
+    const x = (i / 72) * 256;
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(x + Math.sin(i * 0.8) * 2.5, 85, x - Math.cos(i * 0.6) * 2.5, 170, x, 256);
     ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(scale, scale);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeFloorPlankTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const tones = ['#c8a87e', '#bfa075', '#cca980', '#b8986e', '#c5a47a'];
+function makeFloorPlankTexture(
+  baseHex: string,
+  seamHex: string,
+  scale = 1
+): THREE.CanvasTexture | undefined {
+  const c = createCanvas(512, 512);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
+  const base = new THREE.Color(baseHex);
+  const tones = [-0.04, -0.02, 0, 0.02, 0.035].map((delta) => {
+    const c = base.clone().offsetHSL(0, 0, delta);
+    return `#${c.getHexString()}`;
+  });
   const plankH = 64;
 
-  // Base fill so no edge seam is ever left transparent/black
-  ctx.fillStyle = tones[0];
+  ctx.fillStyle = tones[2];
   ctx.fillRect(0, 0, 512, 512);
 
   for (let row = 0; row < 8; row++) {
@@ -100,9 +126,8 @@ function makeFloorPlankTexture(): THREE.CanvasTexture {
       ctx.fillStyle = tones[idx];
       ctx.fillRect(x, y, 256, plankH);
 
-      // Subtle wood grain lines
-      ctx.strokeStyle = '#7c5d3a';
-      ctx.globalAlpha = 0.13;
+      ctx.strokeStyle = seamHex;
+      ctx.globalAlpha = 0.14;
       ctx.lineWidth = 1;
       for (let g = 0; g < 6; g++) {
         ctx.beginPath();
@@ -112,8 +137,7 @@ function makeFloorPlankTexture(): THREE.CanvasTexture {
       }
       ctx.globalAlpha = 1;
 
-      // Plank seams
-      ctx.strokeStyle = '#8b6d48';
+      ctx.strokeStyle = seamHex;
       ctx.lineWidth = 1.2;
       ctx.strokeRect(x, y, 256, plankH);
     }
@@ -122,25 +146,119 @@ function makeFloorPlankTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3.5, 3.5);
+  tex.repeat.set(3.5 * scale, 3.5 * scale);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeStoneTexture(baseHex: string, veinHex: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+function makeHerringboneTexture(
+  baseHex: string,
+  groutHex: string,
+  repeatX = 4,
+  repeatY = 4
+): THREE.CanvasTexture | undefined {
+  const c = createCanvas(256, 256);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
+  const base = new THREE.Color(baseHex);
+  const alt = base.clone().offsetHSL(0, 0, -0.03);
+
+  ctx.fillStyle = `#${base.getHexString()}`;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const step = 32;
+  ctx.strokeStyle = groutHex;
+  ctx.lineWidth = 1.6;
+  for (let y = -256; y < 512; y += step) {
+    for (let x = -256; x < 512; x += step * 2) {
+      const isAlt = ((Math.floor(x / step) + Math.floor(y / step)) & 1) === 0;
+      ctx.fillStyle = isAlt ? `#${base.getHexString()}` : `#${alt.getHexString()}`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + step, y + step);
+      ctx.lineTo(x + step, y + step * 2);
+      ctx.lineTo(x, y + step);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isAlt ? `#${alt.getHexString()}` : `#${base.getHexString()}`;
+      ctx.beginPath();
+      ctx.moveTo(x + step, y + step);
+      ctx.lineTo(x + step * 2, y);
+      ctx.lineTo(x + step * 2, y + step);
+      ctx.lineTo(x + step, y + step * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeTerrazzoTexture(
+  baseHex: string,
+  fleckHex: string,
+  scale = 1
+): THREE.CanvasTexture | undefined {
+  const c = createCanvas(256, 256);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const colors = [fleckHex, '#9ca3af', '#c2a88c', '#64748b', '#e5ded3'];
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.beginPath();
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const r = 2 + rand() * 6;
+    ctx.moveTo(x + r, y);
+    for (let k = 1; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      ctx.lineTo(x + Math.cos(a) * r * (0.6 + rand() * 0.6), y + Math.sin(a) * r * (0.6 + rand() * 0.6));
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3 * scale, 3 * scale);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeStoneTexture(
+  baseHex: string,
+  veinHex: string,
+  scale = 1
+): THREE.CanvasTexture | undefined {
+  const c = createCanvas(256, 256);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
 
   ctx.strokeStyle = veinHex;
-  ctx.globalAlpha = 0.16;
-  for (let i = 0; i < 14; i++) {
-    ctx.lineWidth = 0.6 + (i % 4) * 0.6;
+  ctx.globalAlpha = 0.18;
+  for (let i = 0; i < 16; i++) {
+    ctx.lineWidth = 0.6 + (i % 4) * 0.65;
     ctx.beginPath();
-    const startY = (i * 23) % 256;
+    const startY = (i * 21) % 256;
     ctx.moveTo(0, startY);
     ctx.bezierCurveTo(
       70,
@@ -148,7 +266,7 @@ function makeStoneTexture(baseHex: string, veinHex: string): THREE.CanvasTexture
       170,
       startY - Math.cos(i * 1.3) * 24,
       256,
-      (startY + 40) % 256
+      (startY + 38) % 256
     );
     ctx.stroke();
   }
@@ -156,32 +274,38 @@ function makeStoneTexture(baseHex: string, veinHex: string): THREE.CanvasTexture
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
+  tex.repeat.set(2 * scale, 2 * scale);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeTileTexture(baseHex: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+function makeTileTexture(
+  baseHex: string,
+  groutHex: string,
+  kind: 'zellige' | 'subway' | 'square' | 'slate',
+  scale = 1
+): THREE.CanvasTexture | undefined {
+  const c = createCanvas(256, 256);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
+  const base = new THREE.Color(baseHex);
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
 
-  const rows = 8;
-  const cols = 4;
+  const rows = kind === 'slate' ? 2 : kind === 'square' ? 4 : kind === 'zellige' ? 6 : 8;
+  const cols = kind === 'slate' ? 2 : kind === 'square' ? 4 : kind === 'zellige' ? 6 : 4;
   const rh = 256 / rows;
   const cw = 256 / cols;
 
   for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * (cw / 2);
+    const off = kind === 'subway' ? (r % 2) * (cw / 2) : 0;
     for (let c = -1; c <= cols; c++) {
-      // Subtle zellige tile tonal shift
-      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(180,170,155,0.08)';
+      const jitter = kind === 'zellige' ? (((r * 7 + c * 13) % 5) - 2) * 0.015 : ((r + c) % 2) * 0.008;
+      const tileCol = base.clone().offsetHSL(0, 0, jitter);
+      ctx.fillStyle = `#${tileCol.getHexString()}`;
       ctx.fillRect(c * cw + off, r * rh, cw, rh);
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = groutHex;
+      ctx.lineWidth = kind === 'slate' ? 2.4 : 1.8;
       ctx.strokeRect(c * cw + off, r * rh, cw, rh);
     }
   }
@@ -189,74 +313,253 @@ function makeTileTexture(baseHex: string): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 1.5);
+  const repX = kind === 'slate' ? 4 * scale : 5 * scale;
+  const repY = kind === 'slate' ? 4 * scale : 1.6 * scale;
+  tex.repeat.set(repX, repY);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function resolvePaletteColors(option: DesignOption) {
-  const cabText = (option.finishPalette.cabinetColor || '').toLowerCase();
-  const ctText = (option.finishPalette.countertopMaterial || '').toLowerCase();
-  const hwText = (option.finishPalette.hardwareFinish || '').toLowerCase();
+function makeReededGlassTexture(): THREE.CanvasTexture | undefined {
+  const c = createCanvas(256, 256);
+  if (!c) return undefined;
+  const { canvas, ctx } = c;
 
-  let cabColor = '#d8c3a5'; // Default warm rift white oak
-  let cabGrain = '#8d6e47';
-  let isWood = true;
-  let upperColor = '#f4f1ea';
-
-  if (cabText.includes('walnut') || cabText.includes('espresso')) {
-    cabColor = '#6f523b';
-    cabGrain = '#3d2817';
-    upperColor = cabText.includes('charcoal') ? '#3a3f47' : '#7b5c43';
-  } else if (cabText.includes('sage') || cabText.includes('green')) {
-    cabColor = '#7f9382';
-    cabGrain = '#5b6e5e';
-    isWood = false;
-    upperColor = '#8fa392';
-  } else if (cabText.includes('navy') || cabText.includes('blue')) {
-    cabColor = '#34495e';
-    cabGrain = '#1f2e3d';
-    isWood = false;
-    upperColor = '#f4f1ea';
-  } else if (cabText.includes('charcoal') || cabText.includes('black')) {
-    cabColor = '#333840';
-    cabGrain = '#1e2228';
-    isWood = false;
-    upperColor = '#404650';
-  } else if (cabText.includes('white') && !cabText.includes('oak')) {
-    cabColor = '#f2efe9';
-    cabGrain = '#d6d1c7';
-    isWood = false;
-    upperColor = '#f5f3ee';
-  } else if (cabText.includes('alabaster') || cabText.includes('oak')) {
-    cabColor = '#d2b48c';
-    cabGrain = '#8c6b43';
-    isWood = true;
-    upperColor = '#f3efe6';
+  const flutes = 24;
+  const fw = 256 / flutes;
+  for (let i = 0; i < flutes; i++) {
+    const grad = ctx.createLinearGradient(i * fw, 0, (i + 1) * fw, 0);
+    grad.addColorStop(0, '#c8d6df');
+    grad.addColorStop(0.28, '#f8fafc');
+    grad.addColorStop(0.55, '#dce7ee');
+    grad.addColorStop(0.85, '#eef4f8');
+    grad.addColorStop(1, '#b6c6d1');
+    ctx.fillStyle = grad;
+    ctx.fillRect(i * fw, 0, fw, 256);
   }
 
-  let ctBase = '#f2eee6';
-  let ctVein = '#b7aa96';
-  if (ctText.includes('soapstone') || ctText.includes('black') || ctText.includes('dark')) {
-    ctBase = '#3b3e42';
-    ctVein = '#646970';
-  } else if (ctText.includes('butcher') || ctText.includes('wood')) {
-    ctBase = '#b88958';
-    ctVein = '#7c532a';
-  }
-
-  let hwColor = '#c5a048'; // Brushed brass
-  if (hwText.includes('black') || hwText.includes('bronze')) hwColor = '#22262c';
-  else if (hwText.includes('nickel') || hwText.includes('chrome') || hwText.includes('steel')) {
-    hwColor = '#c7cdd4';
-  }
-
-  return { cabColor, cabGrain, isWood, upperColor, ctBase, ctVein, hwColor };
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
-// ==================== GEOMETRY HELPERS ====================
+// ==================== MATERIAL RESOLUTION ====================
+
+interface ResolvedSurfaceSpecs {
+  baseCabinets: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  upperCabinets: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  tallCabinets: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  island: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  shelves: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  toeKicks: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  countertops: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  islandCountertop: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  backsplash: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  floor: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  walls: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+  hardware: Required<Pick<MaterialSpec, 'color' | 'secondaryColor' | 'pattern' | 'roughness' | 'metalness' | 'tileScale'>>;
+}
+
+type FullMaterialSpec = ResolvedSurfaceSpecs['baseCabinets'];
+
+function parseCabinetTextSpec(text: string): FullMaterialSpec {
+  const t = text.toLowerCase();
+  if (t.includes('walnut') || t.includes('espresso')) {
+    return { color: '#6f523b', secondaryColor: '#3d2817', pattern: 'wood_walnut', roughness: 0.52, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('maple')) {
+    return { color: '#e2cba5', secondaryColor: '#b89668', pattern: 'wood_maple', roughness: 0.5, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('ash')) {
+    return { color: '#d8cbb8', secondaryColor: '#a6967f', pattern: 'wood_ash', roughness: 0.54, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('oak')) {
+    return { color: '#caa77b', secondaryColor: '#8d6b43', pattern: 'wood_oak', roughness: 0.54, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('sage') || t.includes('green')) {
+    return { color: '#7f9382', secondaryColor: '#5b6e5e', pattern: 'solid', roughness: 0.44, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('navy') || t.includes('blue')) {
+    return { color: '#34495e', secondaryColor: '#1f2e3d', pattern: 'solid', roughness: 0.44, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('charcoal') || t.includes('black')) {
+    return { color: '#333840', secondaryColor: '#1e2228', pattern: 'solid', roughness: 0.44, metalness: 0.04, tileScale: 1 };
+  }
+  if (t.includes('white') || t.includes('alabaster') || t.includes('ivory')) {
+    return { color: '#f3efe6', secondaryColor: '#d6d0c4', pattern: 'solid', roughness: 0.42, metalness: 0.04, tileScale: 1 };
+  }
+  return { color: '#caa77b', secondaryColor: '#8d6b43', pattern: 'wood_oak', roughness: 0.54, metalness: 0.04, tileScale: 1 };
+}
+
+function mergeSpec(base: FullMaterialSpec, override?: MaterialSpec): FullMaterialSpec {
+  if (!override) return { ...base };
+  const pattern = override.pattern ?? base.pattern;
+  // Provide natural default secondary colors when pattern switches
+  let defaultSecondary = base.secondaryColor;
+  if (override.pattern && !override.secondaryColor) {
+    if (pattern.startsWith('wood_')) defaultSecondary = '#7c5d3a';
+    else if (pattern.startsWith('tile_')) defaultSecondary = '#d6cfc4';
+    else if (pattern.startsWith('stone_')) defaultSecondary = '#b5a998';
+    else if (pattern.startsWith('floor_')) defaultSecondary = '#7f6241';
+  }
+  return {
+    color: override.color ?? base.color,
+    secondaryColor: override.secondaryColor ?? defaultSecondary,
+    pattern,
+    roughness: override.roughness ?? base.roughness,
+    metalness: override.metalness ?? base.metalness,
+    tileScale: override.tileScale ?? base.tileScale,
+  };
+}
+
+export function resolveOptionMaterials(option: DesignOption): ResolvedSurfaceSpecs {
+  const pal = option.finishPalette;
+  const cabText = pal.cabinetColor || 'Rift-Cut White Oak';
+  const hasTwoToneSplit = cabText.includes('/');
+  const [firstTone, secondTone] = hasTwoToneSplit ? cabText.split('/') : [cabText, cabText];
+
+  const defaultBase = parseCabinetTextSpec(firstTone);
+  // IMPORTANT: Uppers match base cabinets unless the text explicitly defines a "/" two-tone split
+  // OR explicit `materials.upperCabinets` is provided!
+  const defaultUpper = hasTwoToneSplit ? parseCabinetTextSpec(secondTone) : { ...defaultBase };
+
+  const ctText = (pal.countertopMaterial || '').toLowerCase();
+  const defaultCounter: FullMaterialSpec = ctText.includes('soapstone') || ctText.includes('dark')
+    ? { color: '#3b3e42', secondaryColor: '#676d75', pattern: 'stone_soapstone', roughness: 0.34, metalness: 0.06, tileScale: 1 }
+    : ctText.includes('marble')
+      ? { color: '#f5f4f0', secondaryColor: '#9ca3af', pattern: 'stone_marble', roughness: 0.22, metalness: 0.06, tileScale: 1 }
+      : ctText.includes('concrete')
+        ? { color: '#b5b2aa', secondaryColor: '#8d8a82', pattern: 'stone_concrete', roughness: 0.55, metalness: 0.04, tileScale: 1 }
+        : { color: '#f3efe6', secondaryColor: '#c0b29d', pattern: 'stone_quartzite', roughness: 0.25, metalness: 0.06, tileScale: 1 };
+
+  const bsText = (pal.backsplashMaterial || '').toLowerCase();
+  const bsPattern: SurfacePattern = bsText.includes('herringbone')
+    ? 'tile_herringbone'
+    : bsText.includes('subway')
+      ? 'tile_subway'
+      : bsText.includes('square')
+        ? 'tile_square'
+        : bsText.includes('slab')
+          ? 'tile_slab'
+          : 'tile_zellige';
+  const defaultBacksplash: FullMaterialSpec = {
+    color: '#f5f1e8',
+    secondaryColor: '#d4ccc0',
+    pattern: bsPattern,
+    roughness: 0.32,
+    metalness: 0.05,
+    tileScale: 1,
+  };
+
+  const hwText = (pal.hardwareFinish || '').toLowerCase();
+  const defaultHardware: FullMaterialSpec = hwText.includes('black') || hwText.includes('bronze')
+    ? { color: '#22262c', secondaryColor: '#111317', pattern: 'metal_black', roughness: 0.35, metalness: 0.85, tileScale: 1 }
+    : hwText.includes('nickel') || hwText.includes('chrome') || hwText.includes('steel')
+      ? { color: '#c7cdd4', secondaryColor: '#9aa2ad', pattern: 'metal_nickel', roughness: 0.26, metalness: 0.88, tileScale: 1 }
+      : { color: '#c5a048', secondaryColor: '#997a2d', pattern: 'metal_brass', roughness: 0.28, metalness: 0.85, tileScale: 1 };
+
+  const defaultFloor: FullMaterialSpec = {
+    color: '#c6a77f',
+    secondaryColor: '#856744',
+    pattern: 'floor_oak_plank',
+    roughness: 0.56,
+    metalness: 0.04,
+    tileScale: 1,
+  };
+
+  const defaultWalls: FullMaterialSpec = {
+    color: '#f5f2eb',
+    secondaryColor: '#e5e0d5',
+    pattern: 'solid',
+    roughness: 0.9,
+    metalness: 0,
+    tileScale: 1,
+  };
+
+  const m = pal.materials;
+  const baseCabinets = mergeSpec(defaultBase, m?.baseCabinets);
+  const upperCabinets = mergeSpec(defaultUpper, m?.upperCabinets);
+  const tallCabinets = mergeSpec(baseCabinets, m?.tallCabinets);
+  const island = mergeSpec(baseCabinets, m?.island);
+  const shelves = mergeSpec(baseCabinets, m?.shelves);
+  const toeKicks = mergeSpec(
+    m?.toeKicks ? baseCabinets : { ...baseCabinets, color: new THREE.Color(baseCabinets.color).multiplyScalar(0.84).getStyle() },
+    m?.toeKicks
+  );
+  const countertops = mergeSpec(defaultCounter, m?.countertops);
+  const islandCountertop = mergeSpec(countertops, m?.islandCountertop);
+  const backsplash = mergeSpec(defaultBacksplash, m?.backsplash);
+  const floor = mergeSpec(defaultFloor, m?.floor);
+  const walls = mergeSpec(defaultWalls, m?.walls);
+  const hardware = mergeSpec(defaultHardware, m?.hardware);
+
+  return {
+    baseCabinets,
+    upperCabinets,
+    tallCabinets,
+    island,
+    shelves,
+    toeKicks,
+    countertops,
+    islandCountertop,
+    backsplash,
+    floor,
+    walls,
+    hardware,
+  };
+}
+
+function createStandardMaterial(
+  spec: FullMaterialSpec,
+  textures: THREE.Texture[],
+  materials: THREE.Material[]
+): THREE.MeshStandardMaterial {
+  let map: THREE.CanvasTexture | undefined;
+  const p = spec.pattern;
+
+  if (p === 'wood_oak' || p === 'wood_walnut' || p === 'wood_maple' || p === 'wood_ash') {
+    map = makeWoodTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (
+    p === 'stone_quartzite' ||
+    p === 'stone_marble' ||
+    p === 'stone_soapstone' ||
+    p === 'stone_concrete' ||
+    p === 'tile_slab'
+  ) {
+    map = makeStoneTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'tile_zellige') {
+    map = makeTileTexture(spec.color, spec.secondaryColor, 'zellige', spec.tileScale);
+  } else if (p === 'tile_subway') {
+    map = makeTileTexture(spec.color, spec.secondaryColor, 'subway', spec.tileScale);
+  } else if (p === 'tile_square') {
+    map = makeTileTexture(spec.color, spec.secondaryColor, 'square', spec.tileScale);
+  } else if (p === 'tile_herringbone') {
+    map = makeHerringboneTexture(spec.color, spec.secondaryColor, 5 * spec.tileScale, 2 * spec.tileScale);
+  } else if (p === 'floor_oak_plank' || p === 'floor_walnut_plank') {
+    map = makeFloorPlankTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'floor_herringbone') {
+    map = makeHerringboneTexture(spec.color, spec.secondaryColor, 5 * spec.tileScale, 5 * spec.tileScale);
+  } else if (p === 'floor_terrazzo') {
+    map = makeTerrazzoTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'floor_slate') {
+    map = makeTileTexture(spec.color, spec.secondaryColor, 'slate', spec.tileScale);
+  }
+
+  if (map) textures.push(map);
+  const mat = new THREE.MeshStandardMaterial({
+    color: map ? 0xffffff : spec.color,
+    map,
+    roughness: spec.roughness,
+    metalness: spec.metalness,
+  });
+  materials.push(mat);
+  return mat;
+}
 
 interface MaterialBank {
+  specs: ResolvedSurfaceSpecs;
   wall: THREE.MeshStandardMaterial;
   wallTrim: THREE.MeshStandardMaterial;
   floor: THREE.MeshStandardMaterial;
@@ -264,11 +567,17 @@ interface MaterialBank {
   backsplash: THREE.MeshStandardMaterial;
   baseCabinet: THREE.MeshStandardMaterial;
   upperCabinet: THREE.MeshStandardMaterial;
+  tallCabinet: THREE.MeshStandardMaterial;
   islandCabinet: THREE.MeshStandardMaterial;
+  shelf: THREE.MeshStandardMaterial;
   toeKick: THREE.MeshStandardMaterial;
   countertop: THREE.MeshStandardMaterial;
+  islandCountertop: THREE.MeshStandardMaterial;
+  cabinetInterior: THREE.MeshStandardMaterial;
   stainless: THREE.MeshStandardMaterial;
   darkGlass: THREE.MeshStandardMaterial;
+  clearDoorGlass: THREE.MeshPhysicalMaterial;
+  reededDoorGlass: THREE.MeshPhysicalMaterial;
   windowGlass: THREE.MeshPhysicalMaterial;
   hardware: THREE.MeshStandardMaterial;
   stoolSeat: THREE.MeshStandardMaterial;
@@ -277,6 +586,7 @@ interface MaterialBank {
   edgeLine: THREE.LineBasicMaterial;
   textures: THREE.Texture[];
   materials: THREE.Material[];
+  makeCustomMaterial: (override: MaterialSpec, fallback: FullMaterialSpec) => THREE.MeshStandardMaterial;
 }
 
 function createMaterialBank(option: DesignOption, style: RenderStyle3D): MaterialBank {
@@ -286,6 +596,7 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
     materials.push(m);
     return m;
   };
+  const specs = resolveOptionMaterials(option);
 
   const edgeLine = track(
     new THREE.LineBasicMaterial({
@@ -295,20 +606,54 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
     })
   );
 
+  const reededTex = makeReededGlassTexture();
+  if (reededTex) textures.push(reededTex);
+
+  const clearDoorGlass = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe6f2f8,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.08,
+      metalness: 0.05,
+    })
+  );
+
+  const reededDoorGlass = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xf4f8fa,
+      ...(reededTex ? { map: reededTex } : {}),
+      transparent: true,
+      opacity: 0.56,
+      roughness: 0.22,
+      metalness: 0.06,
+    })
+  );
+
   if (style === 'clay') {
+    const clayMat = (hex: number, rough = 0.88) =>
+      track(new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0 }));
+    const clayDefault = clayMat(0xe4e0d5);
     return {
-      wall: track(new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.92, metalness: 0 })),
-      wallTrim: track(new THREE.MeshStandardMaterial({ color: 0xe6e2d8, roughness: 0.9 })),
-      floor: track(new THREE.MeshStandardMaterial({ color: 0xe9e6de, roughness: 0.95 })),
-      ceiling: track(new THREE.MeshStandardMaterial({ color: 0xfaf9f5, roughness: 0.95 })),
-      backsplash: track(new THREE.MeshStandardMaterial({ color: 0xeeebe3, roughness: 0.9 })),
-      baseCabinet: track(new THREE.MeshStandardMaterial({ color: 0xe4e0d5, roughness: 0.88 })),
-      upperCabinet: track(new THREE.MeshStandardMaterial({ color: 0xedeae1, roughness: 0.88 })),
-      islandCabinet: track(new THREE.MeshStandardMaterial({ color: 0xdcd6c8, roughness: 0.88 })),
-      toeKick: track(new THREE.MeshStandardMaterial({ color: 0xc9c3b6, roughness: 0.92 })),
-      countertop: track(new THREE.MeshStandardMaterial({ color: 0xf7f5f0, roughness: 0.72 })),
-      stainless: track(new THREE.MeshStandardMaterial({ color: 0xd2d6dc, roughness: 0.65 })),
-      darkGlass: track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 })),
+      specs,
+      wall: clayMat(0xf4f2ec, 0.92),
+      wallTrim: clayMat(0xe6e2d8, 0.9),
+      floor: clayMat(0xe9e6de, 0.95),
+      ceiling: clayMat(0xfaf9f5, 0.95),
+      backsplash: clayMat(0xeeebe3, 0.9),
+      baseCabinet: clayDefault,
+      upperCabinet: clayMat(0xedeae1),
+      tallCabinet: clayMat(0xe2ddd2),
+      islandCabinet: clayMat(0xdcd6c8),
+      shelf: clayMat(0xd8d1c2),
+      toeKick: clayMat(0xc9c3b6, 0.92),
+      countertop: clayMat(0xf7f5f0, 0.72),
+      islandCountertop: clayMat(0xf7f5f0, 0.72),
+      cabinetInterior: clayMat(0xd4cfc4, 0.92),
+      stainless: clayMat(0xd2d6dc, 0.65),
+      darkGlass: clayMat(0x94a3b8, 0.5),
+      clearDoorGlass,
+      reededDoorGlass,
       windowGlass: track(
         new THREE.MeshPhysicalMaterial({
           color: 0xdbeafe,
@@ -317,9 +662,9 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
           roughness: 0.15,
         })
       ),
-      hardware: track(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5 })),
-      stoolSeat: track(new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.85 })),
-      stoolLeg: track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 })),
+      hardware: clayMat(0x64748b, 0.5),
+      stoolSeat: clayMat(0xe5e0d5, 0.85),
+      stoolLeg: clayMat(0x94a3b8, 0.7),
       lightGlow: track(
         new THREE.MeshStandardMaterial({
           color: 0xfff8e7,
@@ -331,64 +676,34 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
       edgeLine,
       textures,
       materials,
+      makeCustomMaterial: () => clayDefault,
     };
   }
 
-  const pal = resolvePaletteColors(option);
-  const floorTex = makeFloorPlankTexture();
-  const stoneTex = makeStoneTexture(pal.ctBase, pal.ctVein);
-  const tileTex = makeTileTexture('#f6f3ec');
-  textures.push(floorTex, stoneTex, tileTex);
-
-  let cabTex: THREE.CanvasTexture | undefined;
-  if (pal.isWood) {
-    cabTex = makeWoodTexture(pal.cabColor, pal.cabGrain);
-    textures.push(cabTex);
-  }
-
   return {
-    wall: track(new THREE.MeshStandardMaterial({ color: 0xf5f2eb, roughness: 0.9, metalness: 0 })),
+    specs,
+    wall: createStandardMaterial(specs.walls, textures, materials),
     wallTrim: track(new THREE.MeshStandardMaterial({ color: 0xfaf8f5, roughness: 0.65 })),
-    floor: track(
-      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.58, metalness: 0.04 })
-    ),
+    floor: createStandardMaterial(specs.floor, textures, materials),
     ceiling: track(new THREE.MeshStandardMaterial({ color: 0xfaf9f6, roughness: 0.95 })),
-    backsplash: track(
-      new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.35, metalness: 0.05 })
-    ),
-    baseCabinet: track(
-      new THREE.MeshStandardMaterial({
-        color: cabTex ? 0xffffff : pal.cabColor,
-        map: cabTex,
-        roughness: pal.isWood ? 0.55 : 0.45,
-        metalness: 0.04,
-      })
-    ),
-    upperCabinet: track(
-      new THREE.MeshStandardMaterial({
-        color: pal.upperColor,
-        roughness: 0.42,
-        metalness: 0.04,
-      })
-    ),
-    islandCabinet: track(
-      new THREE.MeshStandardMaterial({
-        color: cabTex ? 0xffffff : pal.cabColor,
-        map: cabTex,
-        roughness: pal.isWood ? 0.52 : 0.44,
-        metalness: 0.05,
-      })
-    ),
-    toeKick: track(new THREE.MeshStandardMaterial({ color: 0x3b3834, roughness: 0.85 })),
-    countertop: track(
-      new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.25, metalness: 0.06 })
-    ),
+    backsplash: createStandardMaterial(specs.backsplash, textures, materials),
+    baseCabinet: createStandardMaterial(specs.baseCabinets, textures, materials),
+    upperCabinet: createStandardMaterial(specs.upperCabinets, textures, materials),
+    tallCabinet: createStandardMaterial(specs.tallCabinets, textures, materials),
+    islandCabinet: createStandardMaterial(specs.island, textures, materials),
+    shelf: createStandardMaterial(specs.shelves, textures, materials),
+    toeKick: createStandardMaterial(specs.toeKicks, textures, materials),
+    countertop: createStandardMaterial(specs.countertops, textures, materials),
+    islandCountertop: createStandardMaterial(specs.islandCountertop, textures, materials),
+    cabinetInterior: track(new THREE.MeshStandardMaterial({ color: 0xdccbb2, roughness: 0.72 })),
     stainless: track(
       new THREE.MeshStandardMaterial({ color: 0xd0d6dd, roughness: 0.28, metalness: 0.78 })
     ),
     darkGlass: track(
       new THREE.MeshStandardMaterial({ color: 0x161a20, roughness: 0.12, metalness: 0.4 })
     ),
+    clearDoorGlass,
+    reededDoorGlass,
     windowGlass: track(
       new THREE.MeshPhysicalMaterial({
         color: 0xcbe8ff,
@@ -398,11 +713,11 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
         metalness: 0.05,
       })
     ),
-    hardware: track(
-      new THREE.MeshStandardMaterial({ color: pal.hwColor, roughness: 0.28, metalness: 0.85 })
-    ),
+    hardware: createStandardMaterial(specs.hardware, textures, materials),
     stoolSeat: track(new THREE.MeshStandardMaterial({ color: 0x9c7651, roughness: 0.6 })),
-    stoolLeg: track(new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.45, metalness: 0.5 })),
+    stoolLeg: track(
+      new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.45, metalness: 0.5 })
+    ),
     lightGlow: track(
       new THREE.MeshStandardMaterial({
         color: 0xfff8e7,
@@ -414,6 +729,8 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
     edgeLine,
     textures,
     materials,
+    makeCustomMaterial: (override, fallback) =>
+      createStandardMaterial(mergeSpec(fallback, override), textures, materials),
   };
 }
 
@@ -438,6 +755,22 @@ function makeBox(
   return mesh;
 }
 
+function isAppliancePanelReady(el: KitchenElement, option: DesignOption): boolean {
+  if (el.panelReady !== undefined) return el.panelReady;
+  const text = `${el.name} ${el.notes ?? ''}`.toLowerCase();
+  if (text.includes('panel-ready') || text.includes('panel ready') || text.includes('integrated')) {
+    return true;
+  }
+  const palText = (option.finishPalette.cabinetColor || '').toLowerCase();
+  if (
+    (el.type === 'refrigerator' || el.type === 'dishwasher') &&
+    (palText.includes('matching appliance panel') || palText.includes('panel-ready'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 // ==================== WALLS WITH REAL OPENINGS ====================
 
 function buildWallWithOpenings(
@@ -453,12 +786,9 @@ function buildWallWithOpenings(
   const h = (wall.height || 96) * IN_TO_FT;
   const t = (wall.thickness || 4.5) * IN_TO_FT;
 
-  // Wall local frame: X along wall from 0..len, Y from 0..h, Z centered on wall plane
   const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
-  // Offset wall slightly outward so interior face sits cleanly on room boundary (0..width, 0..depth)
   const ux = (wall.x2 - wall.x1) / (lenIn || 1);
   const uy = (wall.y2 - wall.y1) / (lenIn || 1);
-  // Clockwise perimeter inward normal is (-uy, ux); outward normal is (uy, -ux)
   const outX = uy;
   const outZ = -ux;
 
@@ -482,7 +812,6 @@ function buildWallWithOpenings(
     const oH = op.height * IN_TO_FT;
     const head = Math.min(h, sill + oH);
 
-    // Solid pier before opening
     if (oStart - cursor > 0.02) {
       const segW = oStart - cursor;
       const seg = makeBox(segW, h, t, bank.wall, bank.edgeLine, addEdges);
@@ -490,14 +819,12 @@ function buildWallWithOpenings(
       group.add(seg);
     }
 
-    // Sill wall under window
     if (sill > 0.02) {
       const sillMesh = makeBox(oW, sill, t, bank.wall, bank.edgeLine, addEdges);
       sillMesh.position.set(oStart + oW / 2, sill / 2, 0);
       group.add(sillMesh);
     }
 
-    // Header wall above opening
     if (h - head > 0.02) {
       const headH = h - head;
       const headMesh = makeBox(oW, headH, t, bank.wall, bank.edgeLine, addEdges);
@@ -505,7 +832,6 @@ function buildWallWithOpenings(
       group.add(headMesh);
     }
 
-    // Opening architectural details (Window glazing & mullions, or Door casing & leaf)
     const frameT = 0.14;
     if (op.type === 'window') {
       const glass = new THREE.Mesh(
@@ -515,7 +841,6 @@ function buildWallWithOpenings(
       glass.position.set(oStart + oW / 2, sill + (head - sill) / 2, 0);
       group.add(glass);
 
-      // Frame perimeter + center mullion
       const sillTrim = makeBox(oW + 0.16, 0.12, t + 0.12, bank.wallTrim, bank.edgeLine, addEdges, false);
       sillTrim.position.set(oStart + oW / 2, sill + 0.04, 0);
       group.add(sillTrim);
@@ -536,7 +861,6 @@ function buildWallWithOpenings(
       mullion.position.set(oStart + oW / 2, sill + (head - sill) / 2, 0);
       group.add(mullion);
     } else {
-      // Door / Cased opening jambs + head trim
       const leftJamb = makeBox(0.1, head, t + 0.1, bank.wallTrim, bank.edgeLine, addEdges, false);
       leftJamb.position.set(oStart + 0.05, head / 2, 0);
       group.add(leftJamb);
@@ -549,7 +873,6 @@ function buildWallWithOpenings(
       topTrim.position.set(oStart + oW / 2, head - 0.04, 0);
       group.add(topTrim);
 
-      // Slightly ajar door leaf for swing doors
       if (op.type === 'door') {
         const doorPivot = new THREE.Group();
         doorPivot.position.set(oStart + 0.1, 0, t / 2);
@@ -565,7 +888,6 @@ function buildWallWithOpenings(
     cursor = oEnd;
   }
 
-  // Remaining solid wall section after last opening
   if (len - cursor > 0.02) {
     const segW = len - cursor;
     const seg = makeBox(segW, h, t, bank.wall, bank.edgeLine, addEdges);
@@ -573,7 +895,6 @@ function buildWallWithOpenings(
     group.add(seg);
   }
 
-  // Compute true outward normal relative to room center for Smart Wall Cutaway
   const wallMid = new THREE.Vector3(
     ((wall.x1 + wall.x2) / 2) * IN_TO_FT,
     0,
@@ -593,7 +914,133 @@ function buildWallWithOpenings(
   };
 }
 
-// ==================== CABINET & APPLIANCE 3D BUILDERS ====================
+// ==================== FRAMED SHAKER / GLASS / REEDED-GLASS DOORS ====================
+
+function buildSingleDoorFront(
+  parent: THREE.Group,
+  cx: number,
+  cy: number,
+  zFront: number,
+  faceDir: 1 | -1,
+  doorW: number,
+  doorH: number,
+  doorStyle: DoorStyle,
+  frameMat: THREE.Material,
+  bank: MaterialBank,
+  addEdges: boolean
+) {
+  const thick = 0.065;
+  const rail = Math.min(0.18, doorW * 0.18, doorH * 0.14);
+  const zPos = zFront + faceDir * (thick / 2);
+
+  if (doorStyle === 'open') return;
+
+  if (doorStyle === 'solid') {
+    const slab = makeBox(doorW, doorH, thick, frameMat, bank.edgeLine, addEdges, false);
+    slab.position.set(cx, cy, zPos);
+    parent.add(slab);
+    return;
+  }
+
+  // Outer Shaker / Display Door Frame (top rail, bottom rail, left stile, right stile)
+  const topRail = makeBox(doorW, rail, thick, frameMat, bank.edgeLine, addEdges, false);
+  topRail.position.set(cx, cy + doorH / 2 - rail / 2, zPos);
+  parent.add(topRail);
+
+  const botRail = makeBox(doorW, rail, thick, frameMat, bank.edgeLine, addEdges, false);
+  botRail.position.set(cx, cy - doorH / 2 + rail / 2, zPos);
+  parent.add(botRail);
+
+  const innerH = Math.max(0.05, doorH - rail * 2);
+  const innerW = Math.max(0.05, doorW - rail * 2);
+
+  const leftStile = makeBox(rail, innerH, thick, frameMat, bank.edgeLine, addEdges, false);
+  leftStile.position.set(cx - doorW / 2 + rail / 2, cy, zPos);
+  parent.add(leftStile);
+
+  const rightStile = makeBox(rail, innerH, thick, frameMat, bank.edgeLine, addEdges, false);
+  rightStile.position.set(cx + doorW / 2 - rail / 2, cy, zPos);
+  parent.add(rightStile);
+
+  if (doorStyle === 'shaker') {
+    // Slightly recessed center panel for crisp bespoke shaker relief
+    const inset = makeBox(innerW + 0.01, innerH + 0.01, thick * 0.52, frameMat, bank.edgeLine, false, false);
+    inset.position.set(cx, cy, zFront + faceDir * (thick * 0.28));
+    parent.add(inset);
+    return;
+  }
+
+  // Glass / Reeded-Glass / Mullion-Glass inserts!
+  const glassMat =
+    doorStyle === 'reeded_glass' ? bank.reededDoorGlass : bank.clearDoorGlass;
+  const pane = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, 0.024), glassMat);
+  pane.position.set(cx, cy, zFront + faceDir * (thick * 0.45));
+  parent.add(pane);
+
+  if (doorStyle === 'mullion_glass') {
+    const vBar = makeBox(0.045, innerH, thick * 0.72, frameMat, bank.edgeLine, false, false);
+    vBar.position.set(cx, cy, zPos);
+    parent.add(vBar);
+    for (const frac of [-0.18, 0.18]) {
+      const hBar = makeBox(innerW, 0.045, thick * 0.72, frameMat, bank.edgeLine, false, false);
+      hBar.position.set(cx, cy + innerH * frac, zPos);
+      parent.add(hBar);
+    }
+  }
+}
+
+function buildHollowDisplayCarcass(
+  parent: THREE.Group,
+  w: number,
+  h: number,
+  d: number,
+  bottomY: number,
+  outerMat: THREE.Material,
+  shelfMat: THREE.Material,
+  bank: MaterialBank,
+  addEdges: boolean,
+  interiorLight: boolean
+) {
+  const t = 0.065; // 3/4" box walls
+  const back = makeBox(w, h, t, bank.cabinetInterior, bank.edgeLine, false, false);
+  back.position.set(0, bottomY + h / 2, -d / 2 + t / 2);
+  parent.add(back);
+
+  const left = makeBox(t, h, d, outerMat, bank.edgeLine, addEdges);
+  left.position.set(-w / 2 + t / 2, bottomY + h / 2, 0);
+  parent.add(left);
+
+  const right = makeBox(t, h, d, outerMat, bank.edgeLine, addEdges);
+  right.position.set(w / 2 - t / 2, bottomY + h / 2, 0);
+  parent.add(right);
+
+  const top = makeBox(w - t * 2, t, d, outerMat, bank.edgeLine, addEdges);
+  top.position.set(0, bottomY + h - t / 2, 0);
+  parent.add(top);
+
+  const bottom = makeBox(w - t * 2, t, d, outerMat, bank.edgeLine, addEdges);
+  bottom.position.set(0, bottomY + t / 2, 0);
+  parent.add(bottom);
+
+  // Interior display shelves visible through clear / reeded glass!
+  const shelfCount = h >= 4 ? 4 : h >= 2.6 ? 3 : 2;
+  for (let s = 1; s <= shelfCount; s++) {
+    const sy = bottomY + (h * s) / (shelfCount + 1);
+    const shelf = makeBox(w - t * 2, 0.06, d - t * 2, shelfMat, bank.edgeLine, false, false);
+    shelf.position.set(0, sy, 0);
+    parent.add(shelf);
+  }
+
+  // Optional warm display cabinet top LED strip
+  if (interiorLight) {
+    const strip = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(0.2, w - 0.3), 0.03, 0.08),
+      bank.lightGlow
+    );
+    strip.position.set(0, bottomY + h - t - 0.02, d * 0.15);
+    parent.add(strip);
+  }
+}
 
 function addCabinetFaceDetails(
   parent: THREE.Group,
@@ -604,14 +1051,14 @@ function addCabinetFaceDetails(
   bodyH: number,
   faceCfg: ReturnType<typeof resolveElementFaceConfig>,
   panelMat: THREE.Material,
-  hardwareMat: THREE.Material,
-  edgeMat: THREE.LineBasicMaterial,
+  bank: MaterialBank,
   addEdges: boolean
 ) {
-  const panelThick = 0.065; // ~3/4" door/drawer front
+  const panelThick = 0.065;
   const gap = 0.03;
   const zPos = faceZ + faceDir * (panelThick / 2);
   const pullZ = faceZ + faceDir * (panelThick + 0.05);
+  const doorStyle: DoorStyle = faceCfg.doorStyle ?? 'shaker';
 
   if (faceCfg.style === 'plain_panel') {
     const panel = makeBox(
@@ -619,7 +1066,7 @@ function addCabinetFaceDetails(
       Math.max(0.05, bodyH - 0.04),
       0.03,
       panelMat,
-      edgeMat,
+      bank.edgeLine,
       addEdges,
       false
     );
@@ -634,34 +1081,33 @@ function addCabinetFaceDetails(
     const bayW = (w - pad * 2 - gap * 2 * (count - 1)) / count;
     for (let i = 0; i < count; i++) {
       const px = -w / 2 + pad + i * (bayW + gap * 2) + bayW / 2;
-      const frame = makeBox(
-        Math.max(0.1, bayW),
-        Math.max(0.2, bodyH - 0.24),
-        0.045,
+      buildSingleDoorFront(
+        parent,
+        px,
+        bodyBottomY + bodyH / 2,
+        faceZ,
+        faceDir,
+        Math.max(0.15, bayW),
+        Math.max(0.25, bodyH - 0.2),
+        'shaker',
         panelMat,
-        edgeMat,
-        addEdges,
-        false
+        bank,
+        addEdges
       );
-      frame.position.set(px, bodyBottomY + bodyH / 2, faceZ + faceDir * 0.02);
-      parent.add(frame);
     }
     return;
   }
 
   if (faceCfg.style === 'open_shelving') {
     const count = Math.max(1, Math.min(faceCfg.panels ?? 3, 6));
-    const shelfMat = panelMat;
     const bayW = w / count;
-    // Vertical dividers
     for (let i = 0; i <= count; i++) {
-      const div = makeBox(0.06, bodyH, 0.09, shelfMat, edgeMat, addEdges, false);
+      const div = makeBox(0.06, bodyH, 0.09, bank.shelf, bank.edgeLine, addEdges, false);
       div.position.set(-w / 2 + i * bayW, bodyBottomY + bodyH / 2, faceZ + faceDir * 0.04);
       parent.add(div);
     }
-    // Two interior shelves
     for (const frac of [0.34, 0.67]) {
-      const shelf = makeBox(w - 0.06, 0.06, 0.09, shelfMat, edgeMat, addEdges, false);
+      const shelf = makeBox(w - 0.06, 0.06, 0.09, bank.shelf, bank.edgeLine, addEdges, false);
       shelf.position.set(0, bodyBottomY + bodyH * frac, faceZ + faceDir * 0.04);
       parent.add(shelf);
     }
@@ -675,7 +1121,6 @@ function addCabinetFaceDetails(
       Math.min(faceCfg.drawers, 6),
       faceCfg.drawerHeights
     );
-    // Drawers are ordered top -> bottom!
     let cursorTopY = bodyBottomY + bodyH;
     for (const dh of spans) {
       const centerY = cursorTopY - dh / 2;
@@ -686,20 +1131,19 @@ function addCabinetFaceDetails(
         Math.max(0.08, dh - gap * 2),
         panelThick,
         panelMat,
-        edgeMat,
+        bank.edgeLine,
         addEdges,
         false
       );
       front.position.set(0, centerY, zPos);
       parent.add(front);
 
-      // Horizontal bar pull centered on drawer front
       const pull = makeBox(
         Math.min(0.55, w * 0.35),
         0.035,
         0.04,
-        hardwareMat,
-        edgeMat,
+        bank.hardware,
+        bank.edgeLine,
         false,
         false
       );
@@ -724,7 +1168,6 @@ function addCabinetFaceDetails(
         : [];
     const totalTopDrawerH = topDrawerHeights.reduce((a, b) => a + b, 0);
 
-    // Top drawer(s)
     let cursorTopY = bodyBottomY + bodyH;
     for (const dh of topDrawerHeights) {
       const cy = cursorTopY - dh / 2;
@@ -734,7 +1177,7 @@ function addCabinetFaceDetails(
         Math.max(0.08, dh - gap * 2),
         panelThick,
         panelMat,
-        edgeMat,
+        bank.edgeLine,
         addEdges,
         false
       );
@@ -745,8 +1188,8 @@ function addCabinetFaceDetails(
         Math.min(0.5, w * 0.32),
         0.035,
         0.04,
-        hardwareMat,
-        edgeMat,
+        bank.hardware,
+        bank.edgeLine,
         false,
         false
       );
@@ -754,7 +1197,6 @@ function addCabinetFaceDetails(
       parent.add(pull);
     }
 
-    // Doors below (equal or custom unequal doorWidths)
     const doorAreaH = Math.max(0.2, bodyH - totalTopDrawerH);
     const doorCenterY = bodyBottomY + doorAreaH / 2;
     const doorSpans = computeFrontSegments(
@@ -766,38 +1208,53 @@ function addCabinetFaceDetails(
     doorSpans.forEach((dw, idx) => {
       const cx = cursorX + dw / 2;
       cursorX += dw;
-      const door = makeBox(
+      buildSingleDoorFront(
+        parent,
+        cx,
+        doorCenterY,
+        faceZ,
+        faceDir,
         Math.max(0.08, dw - gap),
         Math.max(0.15, doorAreaH - gap * 2),
-        panelThick,
+        doorStyle,
         panelMat,
-        edgeMat,
-        addEdges,
-        false
+        bank,
+        addEdges
       );
-      door.position.set(cx, doorCenterY, zPos);
-      parent.add(door);
 
-      // Vertical bar pull near opening edge of door
-      const pullOffset =
-        doorSpans.length >= 2
-          ? idx % 2 === 0
-            ? dw * 0.34
-            : -dw * 0.34
-          : faceCfg.hingeSide === 'right'
-            ? -dw * 0.34
-            : dw * 0.34;
-      const pull = makeBox(0.035, Math.min(0.45, doorAreaH * 0.25), 0.04, hardwareMat, edgeMat, false, false);
-      pull.position.set(cx + pullOffset, doorCenterY + doorAreaH * 0.22, pullZ);
-      parent.add(pull);
+      if (doorStyle !== 'open') {
+        const pullOffset =
+          doorSpans.length >= 2
+            ? idx % 2 === 0
+              ? dw * 0.38
+              : -dw * 0.38
+            : faceCfg.hingeSide === 'right'
+              ? -dw * 0.38
+              : dw * 0.38;
+        const pull = makeBox(
+          0.035,
+          Math.min(0.45, doorAreaH * 0.22),
+          0.04,
+          bank.hardware,
+          bank.edgeLine,
+          false,
+          false
+        );
+        pull.position.set(cx + pullOffset, doorCenterY + doorAreaH * 0.2, pullZ);
+        parent.add(pull);
+      }
     });
   }
 }
 
+// ==================== ELEMENT 3D BUILDER ====================
+
 function buildElement3D(
   el: KitchenElement,
+  option: DesignOption,
   bank: MaterialBank,
-  addEdges: boolean
+  addEdges: boolean,
+  isSelected: boolean
 ): THREE.Group {
   const group = new THREE.Group();
   const fp = getElementFootprint(el);
@@ -809,7 +1266,87 @@ function buildElement3D(
   const d = el.depth * IN_TO_FT;
   const h = el.height * IN_TO_FT;
 
-  // Bar Stool
+  // Helper to resolve custom per-element material override
+  const resolveMat = (
+    defaultMat: THREE.MeshStandardMaterial,
+    fallbackSpec: FullMaterialSpec
+  ): THREE.MeshStandardMaterial =>
+    el.material ? bank.makeCustomMaterial(el.material, fallbackSpec) : defaultMat;
+
+  const finalize = () => {
+    group.traverse((obj) => {
+      obj.userData.elementId = el.id;
+    });
+    if (isSelected) {
+      const hlBox = new THREE.BoxGeometry(w + 0.08, h + 0.08, d + 0.08);
+      const hlEdges = new THREE.EdgesGeometry(hlBox);
+      const hlLines = new THREE.LineSegments(
+        hlEdges,
+        new THREE.LineBasicMaterial({ color: 0xf59e0b })
+      );
+      hlLines.position.set(0, h / 2, 0);
+      group.add(hlLines);
+    }
+    return group;
+  };
+
+  // 1. Countertop-Only Slab (ZERO cabinet carcass, ZERO toe-kick — optional waterfall legs!)
+  if (isCountertopOnlyElement(el)) {
+    const isIslandTop = el.category === 'island' || el.type === 'island_base' || el.type === 'peninsula_base';
+    const ctMat = resolveMat(
+      isIslandTop ? bank.islandCountertop : bank.countertop,
+      isIslandTop ? bank.specs.islandCountertop : bank.specs.countertops
+    );
+    const oh = el.overhang ?? { front: 0, back: 0, left: 0, right: 0 };
+    const ctW = (el.width + oh.left + oh.right) * IN_TO_FT;
+    const ctD = (el.depth + oh.front + oh.back) * IN_TO_FT;
+    const ctShiftX = ((oh.right - oh.left) / 2) * IN_TO_FT;
+    const ctShiftZ = ((oh.front - oh.back) / 2) * IN_TO_FT;
+
+    const slab = makeBox(ctW, h, ctD, ctMat, bank.edgeLine, addEdges);
+    slab.position.set(ctShiftX, h / 2, ctShiftZ);
+    group.add(slab);
+
+    // Optional waterfall stone legs down to floor (y = -el.elevation * IN_TO_FT)
+    const dropH = el.elevation * IN_TO_FT;
+    if (dropH > 0.1 && el.waterfallSides?.length) {
+      const legT = Math.max(0.1, h);
+      for (const side of el.waterfallSides) {
+        if (side === 'left' || side === 'right') {
+          const leg = makeBox(legT, dropH, ctD, ctMat, bank.edgeLine, addEdges);
+          const lx = ctShiftX + (side === 'left' ? -ctW / 2 + legT / 2 : ctW / 2 - legT / 2);
+          leg.position.set(lx, -dropH / 2, ctShiftZ);
+          group.add(leg);
+        } else {
+          const leg = makeBox(ctW, dropH, legT, ctMat, bank.edgeLine, addEdges);
+          const lz = ctShiftZ + (side === 'front' ? ctD / 2 - legT / 2 : -ctD / 2 + legT / 2);
+          leg.position.set(ctShiftX, -dropH / 2, lz);
+          group.add(leg);
+        }
+      }
+    }
+    return finalize();
+  }
+
+  // 2. Floating Open Shelf (uses shelves material, no doors/pulls/carcass)
+  if (isFloatingShelfElement(el)) {
+    const shelfMat = resolveMat(bank.shelf, bank.specs.shelves);
+    const plank = makeBox(w, h, d, shelfMat, bank.edgeLine, addEdges);
+    plank.position.set(0, h / 2, 0);
+    group.add(plank);
+    return finalize();
+  }
+
+  // 3. Finished End Panel / Filler Panel (no doors, no toe-kick)
+  if (el.type === 'end_panel') {
+    const panelMat = resolveMat(bank.baseCabinet, bank.specs.baseCabinets);
+    const panel = makeBox(w, h, d, panelMat, bank.edgeLine, addEdges);
+    panel.position.set(0, h / 2, 0);
+    group.add(panel);
+    return finalize();
+  }
+
+  // 4. Bar Stool
   if (el.category === 'seating') {
     const seatH = Math.max(1.5, h);
     const r = Math.min(w, d) * 0.44;
@@ -819,7 +1356,6 @@ function buildElement3D(
     seat.receiveShadow = true;
     group.add(seat);
 
-    // 4 angled legs
     for (const [sx, sz] of [
       [-1, -1],
       [1, -1],
@@ -837,31 +1373,27 @@ function buildElement3D(
       group.add(leg);
     }
 
-    // Footrest ring
     const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.64, 0.028, 8, 24), bank.stoolLeg);
     ring.rotation.x = Math.PI / 2;
     ring.position.set(0, seatH * 0.34, 0);
     group.add(ring);
 
-    // Low backrest on -Z side
     const back = makeBox(r * 1.45, 0.32, 0.08, bank.stoolSeat, bank.edgeLine, addEdges);
     back.position.set(0, seatH + 0.24, -r * 0.72);
     group.add(back);
-    return group;
+    return finalize();
   }
 
-  // Undermount Sink + Gooseneck Faucet
+  // 5. Undermount Sink + Gooseneck Faucet
   if (el.type === 'sink') {
     const basin = makeBox(w * 0.92, h * 0.7, d * 0.78, bank.stainless, bank.edgeLine, addEdges, false);
     basin.position.set(0, h - (h * 0.7) / 2 - 0.02, 0);
     group.add(basin);
 
-    // Recessed dark interior illusion on top of counter
     const rim = makeBox(w * 0.86, 0.04, d * 0.7, bank.darkGlass, bank.edgeLine, false, false);
     rim.position.set(0, h + 0.01, 0);
     group.add(rim);
 
-    // Gooseneck pull-down faucet at rear (-Z)
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.95, 12), bank.hardware);
     stem.position.set(0, h + 0.48, -d * 0.42);
     stem.castShadow = true;
@@ -875,71 +1407,142 @@ function buildElement3D(
     const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.24, 10), bank.hardware);
     spout.position.set(0, h + 0.83, -d * 0.42 + 0.52);
     group.add(spout);
-    return group;
+    return finalize();
   }
 
-  // Chimney Range Hood
+  // 6. Chimney / Insert Range Hood
   if (el.type === 'range_hood') {
-    const canopyH = h * 0.36;
+    const canopyH = h * 0.45;
     const flueH = h - canopyH;
     const canopy = makeBox(w, canopyH, d, bank.stainless, bank.edgeLine, addEdges);
     canopy.position.set(0, canopyH / 2, 0);
     group.add(canopy);
 
-    const flue = makeBox(w * 0.42, flueH, d * 0.56, bank.stainless, bank.edgeLine, addEdges);
-    flue.position.set(0, canopyH + flueH / 2, -d * 0.16);
-    group.add(flue);
+    if (flueH > 0.35) {
+      const flue = makeBox(w * 0.42, flueH, d * 0.56, bank.stainless, bank.edgeLine, addEdges);
+      flue.position.set(0, canopyH + flueH / 2, -d * 0.16);
+      group.add(flue);
+    }
 
-    // Warm under-hood LED strip
     const hoodLight = new THREE.Mesh(
       new THREE.BoxGeometry(w * 0.65, 0.03, 0.18),
       bank.lightGlow
     );
     hoodLight.position.set(0, 0.02, 0);
     group.add(hoodLight);
-    return group;
+    return finalize();
   }
 
-  // Refrigerator
-  if (el.type === 'refrigerator') {
+  // 7. Standalone Drop-In Cooktop (elevation > 12", no wood cabinet carcass!)
+  if (el.type === 'cooktop' && el.elevation > 12) {
+    const chassis = makeBox(w * 0.94, Math.max(0.15, h - 0.05), d * 0.9, bank.darkGlass, bank.edgeLine, false, false);
+    chassis.position.set(0, (h - 0.05) / 2, 0);
+    group.add(chassis);
+
+    // Flush ceramic glass surface sitting at counter height (36" or top of element)
+    const topY = Math.max(h, (36 - el.elevation) * IN_TO_FT);
+    const glassTop = makeBox(w * 0.98, 0.035, d * 0.94, bank.darkGlass, bank.edgeLine, addEdges, false);
+    glassTop.position.set(0, topY + 0.018, 0);
+    group.add(glassTop);
+
+    const cols = el.width >= 34 ? 3 : 2;
+    for (let c = 0; c < cols; c++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.2, 0.012, 6, 22),
+        bank.stainless
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(
+        -w * 0.3 + (c / Math.max(1, cols - 1)) * w * 0.6,
+        topY + 0.038,
+        c % 2 === 0 ? 0.12 : -0.14
+      );
+      group.add(ring);
+    }
+    return finalize();
+  }
+
+  // 8. Standalone Built-In Wall Oven (stainless/black glass front, no wood carcass!)
+  if (el.type === 'wall_oven') {
     const body = makeBox(w, h, d, bank.stainless, bank.edgeLine, addEdges);
+    body.position.set(0, h / 2, 0);
+    group.add(body);
+
+    // Top digital control bezel
+    const ctrl = makeBox(w * 0.94, h * 0.15, 0.06, bank.darkGlass, bank.edgeLine, false, false);
+    ctrl.position.set(0, h * 0.9, d / 2 + 0.03);
+    group.add(ctrl);
+
+    // Main oven glass door
+    const win = makeBox(w * 0.9, h * 0.72, 0.06, bank.darkGlass, bank.edgeLine, addEdges, false);
+    win.position.set(0, h * 0.42, d / 2 + 0.03);
+    group.add(win);
+
+    const handle = makeBox(w * 0.78, 0.045, 0.1, bank.stainless, bank.edgeLine, false, false);
+    handle.position.set(0, h * 0.73, d / 2 + 0.085);
+    group.add(handle);
+    return finalize();
+  }
+
+  // 9. Standalone Built-In Microwave Drawer (when mounted above floor or short height < 24")
+  if (el.type === 'microwave_drawer' && (el.elevation > 0 || el.height < 24)) {
+    const panelReady = isAppliancePanelReady(el, option);
+    const body = makeBox(w, h, d, panelReady ? bank.baseCabinet : bank.stainless, bank.edgeLine, addEdges);
+    body.position.set(0, h / 2, 0);
+    group.add(body);
+
+    const glass = makeBox(w * 0.9, h * 0.72, 0.055, bank.darkGlass, bank.edgeLine, addEdges, false);
+    glass.position.set(0, h * 0.44, d / 2 + 0.03);
+    group.add(glass);
+
+    const handle = makeBox(w * 0.76, 0.04, 0.09, panelReady ? bank.hardware : bank.stainless, bank.edgeLine, false, false);
+    handle.position.set(0, h * 0.76, d / 2 + 0.08);
+    group.add(handle);
+    return finalize();
+  }
+
+  // 10. Refrigerator (Supports Panel-Ready cabinetry overlay OR Stainless Steel!)
+  if (el.type === 'refrigerator') {
+    const panelReady = isAppliancePanelReady(el, option);
+    const frontMat = panelReady
+      ? resolveMat(bank.tallCabinet, bank.specs.tallCabinets)
+      : bank.stainless;
+    const body = makeBox(w, h, d, panelReady ? frontMat : bank.stainless, bank.edgeLine, addEdges);
     body.position.set(0, h / 2, 0);
     group.add(body);
 
     const doorThick = 0.08;
     const zFront = d / 2 + doorThick / 2;
     const upperH = h * 0.64;
-    const lowerH = h * 0.33;
+    const lowerH = h * 0.32;
+    const pullMat = panelReady ? bank.hardware : bank.stainless;
 
-    // French doors + vertical handles
     for (const side of [-1, 1]) {
-      const door = makeBox(w / 2 - 0.03, upperH, doorThick, bank.stainless, bank.edgeLine, addEdges, false);
+      const door = makeBox(w / 2 - 0.035, upperH, doorThick, frontMat, bank.edgeLine, addEdges, false);
       door.position.set(side * (w / 4), h - upperH / 2 - 0.03, zFront);
       group.add(door);
 
-      const handle = makeBox(0.04, upperH * 0.45, 0.07, bank.hardware, bank.edgeLine, false, false);
-      handle.position.set(side * 0.14, h - upperH * 0.55, zFront + 0.06);
+      const handle = makeBox(0.045, upperH * 0.44, 0.08, pullMat, bank.edgeLine, false, false);
+      handle.position.set(side * 0.14, h - upperH * 0.55, zFront + 0.065);
       group.add(handle);
     }
 
-    // Bottom freezer drawer
-    const freezer = makeBox(w - 0.04, lowerH, doorThick, bank.stainless, bank.edgeLine, addEdges, false);
+    const freezer = makeBox(w - 0.04, lowerH, doorThick, frontMat, bank.edgeLine, addEdges, false);
     freezer.position.set(0, lowerH / 2 + 0.03, zFront);
     group.add(freezer);
 
-    const fHandle = makeBox(w * 0.65, 0.04, 0.07, bank.hardware, bank.edgeLine, false, false);
-    fHandle.position.set(0, lowerH - 0.12, zFront + 0.06);
+    const fHandle = makeBox(w * 0.62, 0.045, 0.08, pullMat, bank.edgeLine, false, false);
+    fHandle.position.set(0, lowerH - 0.12, zFront + 0.065);
     group.add(fHandle);
-    return group;
+    return finalize();
   }
 
-  // Slide-in / Pro Range
+  // 11. Slide-in / Pro Range
   if (el.type === 'range') {
     const body = makeBox(w, h - 0.06, d, bank.stainless, bank.edgeLine, addEdges);
     body.position.set(0, (h - 0.06) / 2, 0);
     group.add(body);
 
-    // Top dark cook surface + burner grates
     const topPlate = makeBox(w - 0.06, 0.08, d - 0.08, bank.darkGlass, bank.edgeLine, addEdges, false);
     topPlate.position.set(0, h - 0.04, 0);
     group.add(topPlate);
@@ -959,7 +1562,6 @@ function buildElement3D(
       }
     }
 
-    // Oven glass door + handle + control panel
     const ovenWin = makeBox(w * 0.76, h * 0.45, 0.05, bank.darkGlass, bank.edgeLine, false, false);
     ovenWin.position.set(0, h * 0.44, d / 2 + 0.025);
     group.add(ovenWin);
@@ -975,28 +1577,85 @@ function buildElement3D(
       knob.position.set(-w * 0.36 + (k / Math.max(1, knobCount - 1)) * w * 0.72, h * 0.88, d / 2 + 0.04);
       group.add(knob);
     }
-    return group;
+    return finalize();
   }
 
-  // Standard Cabinets, Islands, Tall Towers, Cooktop Bases, Dishwashers, Wine Coolers, Microwave Drawers
+  // 12. Dishwasher (Panel-Ready cabinetry overlay OR Stainless Steel!)
+  if (el.type === 'dishwasher') {
+    const panelReady = isAppliancePanelReady(el, option);
+    const frontMat = panelReady
+      ? resolveMat(bank.baseCabinet, bank.specs.baseCabinets)
+      : bank.stainless;
+    const toeH = 4 * IN_TO_FT;
+    const ctH = el.countertop ? 1.5 * IN_TO_FT : 0;
+    const boxH = Math.max(0.2, h - toeH - ctH);
+
+    const tk = makeBox(w - 0.04, toeH, Math.max(0.2, d - 3 * IN_TO_FT), bank.toeKick, bank.edgeLine, addEdges, false);
+    tk.position.set(0, toeH / 2, -1.5 * IN_TO_FT);
+    group.add(tk);
+
+    const body = makeBox(w, boxH, d, frontMat, bank.edgeLine, addEdges);
+    body.position.set(0, toeH + boxH / 2, 0);
+    group.add(body);
+
+    buildSingleDoorFront(
+      group,
+      0,
+      toeH + boxH / 2,
+      d / 2,
+      1,
+      w - 0.06,
+      boxH - 0.06,
+      panelReady ? 'shaker' : 'solid',
+      frontMat,
+      bank,
+      addEdges
+    );
+
+    const pull = makeBox(
+      Math.min(0.9, w * 0.55),
+      0.04,
+      0.06,
+      panelReady ? bank.hardware : bank.stainless,
+      bank.edgeLine,
+      false,
+      false
+    );
+    pull.position.set(0, toeH + boxH - 0.24, d / 2 + 0.11);
+    group.add(pull);
+
+    if (el.countertop) {
+      const oh = el.overhang ?? { front: 1.5, back: 0, left: 0, right: 0 };
+      const ctW = (el.width + oh.left + oh.right) * IN_TO_FT;
+      const ctD = (el.depth + oh.front + oh.back) * IN_TO_FT;
+      const slab = makeBox(ctW, ctH, ctD, bank.countertop, bank.edgeLine, addEdges);
+      slab.position.set(((oh.right - oh.left) / 2) * IN_TO_FT, h - ctH / 2, ((oh.front - oh.back) / 2) * IN_TO_FT);
+      group.add(slab);
+    }
+    return finalize();
+  }
+
+  // 13. Standard Cabinets, Uppers (with Glass / Reeded-Glass Display support!), Islands, Tall Towers, Floor-Standing Cooktop Bases
   const isIsland = el.category === 'island';
   const isUpper = el.category === 'upper_cabinet';
   const isTall = el.category === 'tall_cabinet';
-  const hasToeKick = !isUpper && el.elevation === 0;
+  const hasToeKick = !isUpper && el.elevation === 0 && el.height >= 12;
   const toeH = hasToeKick ? 4 * IN_TO_FT : 0;
-  const hasCounter = el.countertop || el.type === 'cooktop';
+  const hasCounter = el.countertop || (el.type === 'cooktop' && el.elevation === 0);
   const ctH = hasCounter ? 1.5 * IN_TO_FT : 0;
   const cooktopApronH = el.type === 'cooktop' ? 4 * IN_TO_FT : 0;
 
   const cabMat = isIsland
-    ? bank.islandCabinet
+    ? resolveMat(bank.islandCabinet, bank.specs.island)
     : isUpper
-      ? bank.upperCabinet
-      : el.type === 'dishwasher' || el.type === 'wine_cooler'
-        ? bank.stainless
-        : bank.baseCabinet;
+      ? resolveMat(bank.upperCabinet, bank.specs.upperCabinets)
+      : isTall
+        ? resolveMat(bank.tallCabinet, bank.specs.tallCabinets)
+        : el.type === 'wine_cooler'
+          ? bank.stainless
+          : resolveMat(bank.baseCabinet, bank.specs.baseCabinets);
 
-  // Toe-kick (recessed 3" from front face)
+  // Recessed Toe-Kick (using separate toeKicks material!)
   if (toeH > 0) {
     const tkD = Math.max(0.2, d - 3 * IN_TO_FT);
     const tk = makeBox(w - 0.04, toeH, tkD, bank.toeKick, bank.edgeLine, addEdges, false);
@@ -1004,25 +1663,60 @@ function buildElement3D(
     group.add(tk);
   }
 
-  // Main carcass
-  const boxH = Math.max(0.2, h - toeH - ctH);
-  const carcass = makeBox(w, boxH, d, cabMat, bank.edgeLine, addEdges);
-  carcass.position.set(0, toeH + boxH / 2, 0);
-  group.add(carcass);
+  const boxH = Math.max(0.15, h - toeH - ctH);
+  const doorStyle = el.doorStyle ?? 'shaker';
+  const isDisplayCabinet =
+    doorStyle === 'glass' ||
+    doorStyle === 'reeded_glass' ||
+    doorStyle === 'mullion_glass' ||
+    doorStyle === 'open';
 
-  // Countertop slab with exact overhang (flush with adjacent counters)
+  if (isDisplayCabinet) {
+    buildHollowDisplayCarcass(
+      group,
+      w,
+      boxH,
+      d,
+      toeH,
+      cabMat,
+      bank.shelf,
+      bank,
+      addEdges,
+      Boolean(el.interiorLight)
+    );
+  } else {
+    const carcass = makeBox(w, boxH, d, cabMat, bank.edgeLine, addEdges);
+    carcass.position.set(0, toeH + boxH / 2, 0);
+    group.add(carcass);
+  }
+
+  // Countertop slab with exact overhang (+ optional island waterfall sides!)
   if (hasCounter) {
     const oh = el.overhang ?? { front: 1.5, back: 0, left: 0, right: 0 };
     const ctW = (el.width + oh.left + oh.right) * IN_TO_FT;
     const ctD = (el.depth + oh.front + oh.back) * IN_TO_FT;
     const ctShiftX = ((oh.right - oh.left) / 2) * IN_TO_FT;
     const ctShiftZ = ((oh.front - oh.back) / 2) * IN_TO_FT;
-    const slab = makeBox(ctW, ctH, ctD, bank.countertop, bank.edgeLine, addEdges);
+    const ctMat = isIsland ? bank.islandCountertop : bank.countertop;
+    const slab = makeBox(ctW, ctH, ctD, ctMat, bank.edgeLine, addEdges);
     slab.position.set(ctShiftX, h - ctH / 2, ctShiftZ);
     group.add(slab);
+
+    if (el.waterfallSides?.length) {
+      const legT = Math.max(0.1, ctH);
+      const legH = Math.max(0.2, h - ctH);
+      for (const side of el.waterfallSides) {
+        if (side === 'left' || side === 'right') {
+          const leg = makeBox(legT, legH, ctD, ctMat, bank.edgeLine, addEdges);
+          const lx = ctShiftX + (side === 'left' ? -ctW / 2 + legT / 2 : ctW / 2 - legT / 2);
+          leg.position.set(lx, legH / 2, ctShiftZ);
+          group.add(leg);
+        }
+      }
+    }
   }
 
-  // Cooktop glass top (flush inset on top of counter) + 4" ventilation apron
+  // Combined floor-standing Cooktop Base (glass top + 4" ventilation apron)
   if (el.type === 'cooktop') {
     const glassTop = makeBox(w * 0.88, 0.025, d * 0.82, bank.darkGlass, bank.edgeLine, addEdges, false);
     glassTop.position.set(0, h + 0.012, 0);
@@ -1053,7 +1747,7 @@ function buildElement3D(
       handle.position.set(0, h * yFrac + h * 0.075, d / 2 + 0.09);
       group.add(handle);
     }
-    return group;
+    return finalize();
   }
 
   // Wine Cooler glass front
@@ -1061,12 +1755,12 @@ function buildElement3D(
     const glass = makeBox(w * 0.84, boxH * 0.86, 0.06, bank.darkGlass, bank.edgeLine, addEdges, false);
     glass.position.set(0, toeH + boxH / 2, d / 2 + 0.03);
     group.add(glass);
-    return group;
+    return finalize();
   }
 
-  // Front face doors/drawers (unequal heights/widths!)
+  // Front face doors/drawers (unequal heights/widths + shaker/glass/reeded-glass!)
   const frontFaceCfg = resolveElementFaceConfig(el, 'front');
-  const frontBodyH = Math.max(0.2, boxH - cooktopApronH);
+  const frontBodyH = Math.max(0.15, boxH - cooktopApronH);
   addCabinetFaceDetails(
     group,
     d / 2,
@@ -1076,12 +1770,11 @@ function buildElement3D(
     frontBodyH,
     frontFaceCfg,
     cabMat,
-    bank.hardware,
-    bank.edgeLine,
+    bank,
     addEdges
   );
 
-  // Independent Island / Peninsula Back Face (plain_panel, wainscoting, open_shelving, or cabinets!)
+  // Independent Island / Peninsula Back Face
   if (isIsland) {
     const backFaceCfg = resolveElementFaceConfig(el, 'back');
     addCabinetFaceDetails(
@@ -1093,15 +1786,12 @@ function buildElement3D(
       boxH,
       backFaceCfg,
       cabMat,
-      bank.hardware,
-      bank.edgeLine,
+      bank,
       addEdges
     );
   }
 
-  // Suppress unused variable warning
-  void isTall;
-  return group;
+  return finalize();
 }
 
 // ==================== MAIN SCENE BUILDER ====================
@@ -1110,7 +1800,8 @@ export function buildKitchenScene(
   project: Project,
   option: DesignOption,
   style: RenderStyle3D,
-  mood: LightingMood3D
+  mood: LightingMood3D,
+  selectedElementId?: string
 ): BuiltKitchenScene {
   const root = new THREE.Group();
   const bank = createMaterialBank(option, style);
@@ -1121,12 +1812,12 @@ export function buildKitchenScene(
   const roomH = project.room.ceilingHeight * IN_TO_FT;
   const roomCenter = new THREE.Vector3(roomW / 2, roomH / 2, roomD / 2);
 
-  // 1. Floor
+  // 1. Floor (uses configurable materials.floor pattern & color!)
   const floor = makeBox(roomW + 0.8, 0.25, roomD + 0.8, bank.floor, bank.edgeLine, addEdges, false);
   floor.position.set(roomW / 2, -0.125, roomD / 2);
   root.add(floor);
 
-  // 2. Ceiling Group (auto-hidden in Orbit Smart Cutaway mode, visible in Walkthrough)
+  // 2. Ceiling Group
   const ceilingGroup = new THREE.Group();
   const ceilingSlab = makeBox(roomW + 0.8, 0.25, roomD + 0.8, bank.ceiling, bank.edgeLine, addEdges, false);
   ceilingSlab.position.set(roomW / 2, roomH + 0.125, roomD / 2);
@@ -1144,9 +1835,10 @@ export function buildKitchenScene(
     root.add(ref.group);
   }
 
-  // 4. Backsplash Tile Strips behind perimeter countertop elements
+  // 4. Backsplash Tile Strips behind perimeter countertop elements (uses configurable materials.backsplash!)
   for (const el of option.elements) {
     if (!el.countertop || el.category === 'island' || el.category === 'upper_cabinet') continue;
+    if (isCountertopOnlyElement(el) && !el.wallId) continue;
     const fp = getElementFootprint(el);
     const tileH = 18 * IN_TO_FT;
     const tileY = 36 * IN_TO_FT + tileH / 2;
@@ -1156,7 +1848,6 @@ export function buildKitchenScene(
     holder.rotation.y = -(el.rotation * Math.PI) / 180;
     bs.position.set(0, tileY, -(el.depth * IN_TO_FT) / 2 + 0.02);
     holder.add(bs);
-    // Attach backsplash to its wall's cutaway ref so it hides cleanly when that wall cuts away
     const wallRef = cutawayWalls.find((cw) => cw.wallId === el.wallId);
     if (wallRef) {
       wallRef.attachedGroups.push(holder);
@@ -1164,17 +1855,28 @@ export function buildKitchenScene(
     root.add(holder);
   }
 
-  // 5. Cabinets, Islands, Appliances, Fixtures & Stools + 2D Collision Boxes
+  // 5. Cabinets, Islands, Countertops, Shelves, Appliances & Stools
   const obstacles: ObstacleBox2D[] = [];
+  const selectableMeshes: THREE.Object3D[] = [];
+
   for (const el of option.elements) {
-    const elGroup = buildElement3D(el, bank, addEdges);
+    const elGroup = buildElement3D(
+      el,
+      option,
+      bank,
+      addEdges,
+      Boolean(selectedElementId && selectedElementId === el.id)
+    );
     root.add(elGroup);
+    selectableMeshes.push(elGroup);
 
     if (
       el.elevation < 30 &&
       el.category !== 'fixture' &&
       el.category !== 'seating' &&
-      el.category !== 'upper_cabinet'
+      el.category !== 'upper_cabinet' &&
+      !isCountertopOnlyElement(el) &&
+      !isFloatingShelfElement(el)
     ) {
       const fp = getElementFootprint(el);
       obstacles.push({
@@ -1186,7 +1888,7 @@ export function buildKitchenScene(
     }
   }
 
-  // 6. Glowing MEP Lighting Layer (Recessed Cans, Island Pendants, Under-Cabinet LEDs)
+  // 6. Glowing MEP Lighting Layer
   const mepLightingGroup = new THREE.Group();
   const mepLights: THREE.PointLight[] = [];
   const isEvening = mood === 'evening';
@@ -1213,7 +1915,6 @@ export function buildKitchenScene(
       fixture.add(lens);
       ceilingGroup.add(fixture);
 
-      // Add warm ceiling pool light (capped to keep WebGL fast)
       if (mepLights.length < 4) {
         const pl = new THREE.PointLight(0xffe7c2, isEvening ? 10 : 3.5, 14, 1.8);
         pl.position.set(mx, roomH - 0.4, mz);
@@ -1222,12 +1923,10 @@ export function buildKitchenScene(
       }
     } else if (m.type === 'pendant_light') {
       const dropLen = Math.max(0.4, roomH - my);
-      // Canopy
       const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14), bank.hardware);
       canopy.position.set(mx, roomH - 0.025, mz);
       mepLightingGroup.add(canopy);
 
-      // Stem / cord
       const stem = new THREE.Mesh(
         new THREE.CylinderGeometry(0.018, 0.018, dropLen, 8),
         bank.hardware
@@ -1235,7 +1934,6 @@ export function buildKitchenScene(
       stem.position.set(mx, my + dropLen / 2, mz);
       mepLightingGroup.add(stem);
 
-      // Sculpted dome shade
       const shade = new THREE.Mesh(
         new THREE.SphereGeometry(0.42, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
         bank.hardware
@@ -1244,7 +1942,6 @@ export function buildKitchenScene(
       shade.castShadow = true;
       mepLightingGroup.add(shade);
 
-      // Glowing filament globe inside shade
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), bank.lightGlow);
       bulb.position.set(mx, my + 0.06, mz);
       mepLightingGroup.add(bulb);
@@ -1261,7 +1958,7 @@ export function buildKitchenScene(
   }
   root.add(mepLightingGroup);
 
-  // 7. Base Studio & Daylight Rig
+  // 7. Studio & Daylight Lighting Rig
   const ambientLight = new THREE.AmbientLight(
     isEvening ? 0x3b4252 : 0xffffff,
     isEvening ? 0.45 : style === 'clay' ? 0.72 : 0.62
@@ -1310,6 +2007,7 @@ export function buildKitchenScene(
     cutawayWalls,
     ceilingGroup,
     mepLightingGroup,
+    selectableMeshes,
     ambientLight,
     hemiLight,
     sunLight,

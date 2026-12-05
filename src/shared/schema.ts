@@ -60,6 +60,8 @@ export const ElementCategorySchema = z.enum([
   'tall_cabinet',
   'corner_cabinet',
   'island',
+  'countertop',
+  'shelf',
   'appliance',
   'fixture',
   'seating',
@@ -79,6 +81,9 @@ export const ElementTypeSchema = z.enum([
   'fridge_enclosure',
   'island_base',
   'peninsula_base',
+  'countertop_slab',
+  'floating_shelf',
+  'end_panel',
   'refrigerator',
   'range',
   'cooktop',
@@ -91,6 +96,72 @@ export const ElementTypeSchema = z.enum([
   'bar_stool',
 ]);
 export type ElementType = z.infer<typeof ElementTypeSchema>;
+
+export const SurfacePatternSchema = z.enum([
+  'solid',
+  'wood_oak',
+  'wood_walnut',
+  'wood_maple',
+  'wood_ash',
+  'stone_quartzite',
+  'stone_marble',
+  'stone_soapstone',
+  'stone_concrete',
+  'tile_zellige',
+  'tile_subway',
+  'tile_herringbone',
+  'tile_square',
+  'tile_slab',
+  'floor_oak_plank',
+  'floor_walnut_plank',
+  'floor_herringbone',
+  'floor_terrazzo',
+  'floor_slate',
+  'metal_stainless',
+  'metal_brass',
+  'metal_black',
+  'metal_nickel',
+]);
+export type SurfacePattern = z.infer<typeof SurfacePatternSchema>;
+
+export const MaterialSpecSchema = z.object({
+  color: z.string().optional(),
+  secondaryColor: z.string().optional(),
+  pattern: SurfacePatternSchema.optional(),
+  roughness: z.number().min(0).max(1).optional(),
+  metalness: z.number().min(0).max(1).optional(),
+  tileScale: z.number().min(0.25).max(4).optional(),
+});
+export type MaterialSpec = z.infer<typeof MaterialSpecSchema>;
+
+export const OptionMaterialsSchema = z.object({
+  baseCabinets: MaterialSpecSchema.optional(),
+  upperCabinets: MaterialSpecSchema.optional(),
+  tallCabinets: MaterialSpecSchema.optional(),
+  island: MaterialSpecSchema.optional(),
+  shelves: MaterialSpecSchema.optional(),
+  toeKicks: MaterialSpecSchema.optional(),
+  countertops: MaterialSpecSchema.optional(),
+  islandCountertop: MaterialSpecSchema.optional(),
+  backsplash: MaterialSpecSchema.optional(),
+  floor: MaterialSpecSchema.optional(),
+  walls: MaterialSpecSchema.optional(),
+  hardware: MaterialSpecSchema.optional(),
+});
+export type OptionMaterials = z.infer<typeof OptionMaterialsSchema>;
+
+export const DoorStyleSchema = z.enum([
+  'solid',
+  'shaker',
+  'glass',
+  'reeded_glass',
+  'mullion_glass',
+  'open',
+]);
+export type DoorStyle = z.infer<typeof DoorStyleSchema>;
+
+export const WaterfallSideSchema = z.enum(['left', 'right', 'front', 'back']);
+export type WaterfallSide = z.infer<typeof WaterfallSideSchema>;
 
 export const OverhangSchema = z.object({
   front: z.number().min(0).default(1.5),
@@ -113,6 +184,7 @@ export const BackFaceSchema = z.object({
   doors: z.number().int().min(0).max(6).default(0),
   drawers: z.number().int().min(0).max(6).default(0),
   hingeSide: z.enum(['left', 'right', 'both', 'none']).default('none'),
+  doorStyle: DoorStyleSchema.optional(),
   /** Optional explicit drawer front heights from top to bottom (canonical inches or proportional weights) */
   drawerHeights: z.array(z.number().positive()).max(6).optional(),
   /** Optional explicit door front widths from left to right (canonical inches or proportional weights) */
@@ -146,6 +218,14 @@ export const KitchenElementSchema = z.object({
   doors: z.number().int().min(0).max(6).default(0),
   drawers: z.number().int().min(0).max(6).default(0),
   hingeSide: z.enum(['left', 'right', 'both', 'none']).default('none'),
+  /** Cabinet door style: solid, shaker, glass, reeded_glass, mullion_glass, or open */
+  doorStyle: DoorStyleSchema.optional(),
+  /** Panel-ready appliance overlay matching surrounding cabinetry (e.g. fridge, dishwasher) */
+  panelReady: z.boolean().optional(),
+  /** Optional interior cabinet accent lighting (great for glass & reeded-glass display uppers) */
+  interiorLight: z.boolean().optional(),
+  /** Optional waterfall stone sides on countertop slabs or islands */
+  waterfallSides: z.array(WaterfallSideSchema).optional(),
   /** Optional explicit drawer front heights from top to bottom (canonical inches or proportional weights) */
   drawerHeights: z.array(z.number().positive()).max(6).optional(),
   /** Optional explicit door front widths from left to right (canonical inches or proportional weights) */
@@ -154,6 +234,8 @@ export const KitchenElementSchema = z.object({
   overhang: OverhangSchema.optional(),
   /** Independent back/seating-side elevation specification (e.g. for islands & peninsulas) */
   backFace: BackFaceSchema.optional(),
+  /** Optional per-element 3D material override */
+  material: MaterialSpecSchema.optional(),
   finish: z.string().optional(),
   notes: z.string().optional(),
   unitCost: z.number().min(0).optional(),
@@ -258,6 +340,8 @@ export const FinishPaletteSchema = z.object({
   countertopMaterial: z.string().default('Honed Quartzite (3cm)'),
   backsplashMaterial: z.string().default('Handmade Ceramic Zellige Tile'),
   hardwareFinish: z.string().default('Brushed Unlacquered Brass'),
+  /** Structured per-surface 3D material controls (bases, uppers, island, shelves, toe kicks, tile, floor, etc.) */
+  materials: OptionMaterialsSchema.optional(),
 });
 export type FinishPalette = z.infer<typeof FinishPaletteSchema>;
 

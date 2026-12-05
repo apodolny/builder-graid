@@ -287,6 +287,9 @@ export const App: React.FC = () => {
       doors: item.doors,
       drawers: item.drawers,
       hingeSide: item.hingeSide,
+      doorStyle: item.doorStyle,
+      panelReady: item.panelReady,
+      interiorLight: item.interiorLight,
       drawerHeights: item.drawerHeights,
       doorWidths: item.doorWidths,
       countertop: item.countertop,
@@ -563,7 +566,14 @@ export const App: React.FC = () => {
           />
         )}
 
-        {workspace === '3d' && <Kitchen3DView project={project} option={activeOption} />}
+        {workspace === '3d' && (
+          <Kitchen3DView
+            project={project}
+            option={activeOption}
+            selection={selection}
+            onSelect={setSelection}
+          />
+        )}
 
         {workspace === 'compare' && (
           <CompareView
@@ -607,7 +617,7 @@ export const App: React.FC = () => {
           />
         )}
 
-        {(workspace === 'plan' || workspace === 'elevations') && !reviewOpen && (
+        {(workspace === 'plan' || workspace === 'elevations' || workspace === '3d') && !reviewOpen && (
           <InspectorPanel
             project={project}
             option={activeOption}

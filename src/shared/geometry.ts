@@ -1,6 +1,7 @@
 import type {
   BackFaceStyle,
   DesignOption,
+  DoorStyle,
   KitchenElement,
   MepItem,
   Opening,
@@ -194,10 +195,29 @@ export interface EffectiveFaceConfig {
   doors: number;
   drawers: number;
   hingeSide: 'left' | 'right' | 'both' | 'none';
+  doorStyle?: DoorStyle;
   drawerHeights?: number[];
   doorWidths?: number[];
   panels?: number;
   notes?: string;
+}
+
+/** True if an element represents a pure countertop slab (no cabinet carcass / toe-kick). */
+export function isCountertopOnlyElement(el: KitchenElement): boolean {
+  return (
+    el.category === 'countertop' ||
+    el.type === 'countertop_slab' ||
+    (el.countertop && el.height <= 3 && el.elevation >= 24)
+  );
+}
+
+/** True if an element represents a floating open shelf (no cabinet doors / pulls). */
+export function isFloatingShelfElement(el: KitchenElement): boolean {
+  return (
+    el.category === 'shelf' ||
+    el.type === 'floating_shelf' ||
+    (el.category === 'upper_cabinet' && el.height <= 3)
+  );
 }
 
 /**
@@ -247,6 +267,15 @@ export function resolveElementFaceConfig(
   el: KitchenElement,
   face: 'front' | 'back'
 ): EffectiveFaceConfig {
+  if (isCountertopOnlyElement(el) || isFloatingShelfElement(el) || el.type === 'end_panel') {
+    return {
+      style: 'plain_panel',
+      doors: 0,
+      drawers: 0,
+      hingeSide: 'none',
+    };
+  }
+
   if (face === 'back') {
     if (el.backFace) {
       return {
@@ -254,6 +283,7 @@ export function resolveElementFaceConfig(
         doors: el.backFace.style === 'cabinets' ? el.backFace.doors : 0,
         drawers: el.backFace.style === 'cabinets' ? el.backFace.drawers : 0,
         hingeSide: el.backFace.style === 'cabinets' ? el.backFace.hingeSide : 'none',
+        doorStyle: el.backFace.style === 'cabinets' ? el.backFace.doorStyle : undefined,
         drawerHeights:
           el.backFace.style === 'cabinets' ? el.backFace.drawerHeights : undefined,
         doorWidths: el.backFace.style === 'cabinets' ? el.backFace.doorWidths : undefined,
@@ -274,6 +304,7 @@ export function resolveElementFaceConfig(
     doors: el.doors,
     drawers: el.drawers,
     hingeSide: el.hingeSide,
+    doorStyle: el.doorStyle,
     drawerHeights: el.drawerHeights,
     doorWidths: el.doorWidths,
   };

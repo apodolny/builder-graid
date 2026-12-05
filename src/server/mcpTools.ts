@@ -17,18 +17,23 @@ import { generateSchedules } from '../shared/schedules.js';
 import {
   AnnotationCategorySchema,
   BackFaceSchema,
+  DoorStyleSchema,
   ElementCategorySchema,
   ElementTypeSchema,
+  MaterialSpecSchema,
   MepCategorySchema,
   MepTypeSchema,
   OpeningTypeSchema,
+  OptionMaterialsSchema,
   RotationSchema,
   SwingDirectionSchema,
   UnitSystemSchema,
+  WaterfallSideSchema,
   type DesignOption,
   type KitchenElement,
   type MepItem,
   type Opening,
+  type OptionMaterials,
   type Project,
   type ReviewAnnotation,
   type UiFocusEvent,
@@ -522,6 +527,50 @@ export function createBuilderGraidMcpServer(
     }
   );
 
+  register(
+    'update_option_materials',
+    'Set separate 3D/finish material controls for an option: baseCabinets, upperCabinets, tallCabinets, island, shelves, toeKicks, countertops, islandCountertop, backsplash (tile pattern/color/grout), floor (plank/herringbone/terrazzo/slate), walls, and hardware.',
+    {
+      projectId: z.string().optional(),
+      optionId: z.string().optional(),
+      cabinetColor: z.string().optional().describe('Optional human-readable cabinet finish description'),
+      countertopMaterial: z.string().optional(),
+      backsplashMaterial: z.string().optional(),
+      hardwareFinish: z.string().optional(),
+      materials: OptionMaterialsSchema.optional().describe(
+        'Structured per-surface material overrides ({ baseCabinets, upperCabinets, tallCabinets, island, shelves, toeKicks, countertops, islandCountertop, backsplash, floor, walls, hardware })'
+      ),
+    },
+    (args) => {
+      const project = args.projectId ? store.getProject(args.projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${args.projectId}" not found.`);
+      const opt = getOptionOrThrow(project, args.optionId);
+
+      if (args.cabinetColor !== undefined) opt.finishPalette.cabinetColor = args.cabinetColor;
+      if (args.countertopMaterial !== undefined)
+        opt.finishPalette.countertopMaterial = args.countertopMaterial;
+      if (args.backsplashMaterial !== undefined)
+        opt.finishPalette.backsplashMaterial = args.backsplashMaterial;
+      if (args.hardwareFinish !== undefined)
+        opt.finishPalette.hardwareFinish = args.hardwareFinish;
+
+      if (args.materials) {
+        const current: OptionMaterials = { ...(opt.finishPalette.materials ?? {}) };
+        for (const [k, spec] of Object.entries(args.materials)) {
+          if (spec) {
+            const key = k as keyof OptionMaterials;
+            current[key] = { ...(current[key] ?? {}), ...spec };
+          }
+        }
+        opt.finishPalette.materials = current;
+      }
+
+      opt.updatedAt = new Date().toISOString();
+      store.saveProject(project, 'mcp', `MCP: Updated 3D materials for ${opt.name}`);
+      return jsonResult({ optionId: opt.id, finishPalette: opt.finishPalette });
+    }
+  );
+
   // ==================== CATALOG & ELEMENTS ====================
 
   register(
@@ -563,6 +612,24 @@ export function createBuilderGraidMcpServer(
       doors: z.number().int().min(0).max(6).optional(),
       drawers: z.number().int().min(0).max(6).optional(),
       hingeSide: z.enum(['left', 'right', 'both', 'none']).optional(),
+      doorStyle: DoorStyleSchema.optional().describe(
+        'Cabinet door front style: solid, shaker, glass, reeded_glass, mullion_glass, or open'
+      ),
+      panelReady: z
+        .boolean()
+        .optional()
+        .describe('True for panel-ready fridge/dishwasher fronts matching surrounding cabinetry'),
+      interiorLight: z
+        .boolean()
+        .optional()
+        .describe('Enable warm interior cabinet accent lighting (great for glass/reeded-glass doors)'),
+      waterfallSides: z
+        .array(WaterfallSideSchema)
+        .optional()
+        .describe('Stone waterfall legs on countertop slabs or islands (left, right, front, back)'),
+      material: MaterialSpecSchema.optional().describe(
+        'Optional per-element 3D material override ({ color, secondaryColor, pattern, roughness, metalness, tileScale })'
+      ),
       drawerHeights: z
         .array(DimValueSchema)
         .max(6)
@@ -618,6 +685,11 @@ export function createBuilderGraidMcpServer(
           cat?.drawers ??
           0,
         hingeSide: args.hingeSide ?? cat?.hingeSide ?? 'none',
+        doorStyle: args.doorStyle ?? cat?.doorStyle,
+        panelReady: args.panelReady ?? cat?.panelReady,
+        interiorLight: args.interiorLight ?? cat?.interiorLight,
+        waterfallSides: args.waterfallSides,
+        material: args.material,
         drawerHeights,
         doorWidths,
         countertop: args.countertop ?? cat?.countertop ?? false,
@@ -654,6 +726,24 @@ export function createBuilderGraidMcpServer(
       doors: z.number().int().min(0).max(6).optional(),
       drawers: z.number().int().min(0).max(6).optional(),
       hingeSide: z.enum(['left', 'right', 'both', 'none']).optional(),
+      doorStyle: DoorStyleSchema.optional().describe(
+        'Cabinet door front style: solid, shaker, glass, reeded_glass, mullion_glass, or open'
+      ),
+      panelReady: z
+        .boolean()
+        .optional()
+        .describe('True for panel-ready fridge/dishwasher fronts matching surrounding cabinetry'),
+      interiorLight: z
+        .boolean()
+        .optional()
+        .describe('Enable warm interior cabinet accent lighting (great for glass/reeded-glass doors)'),
+      waterfallSides: z
+        .array(WaterfallSideSchema)
+        .optional()
+        .describe('Stone waterfall legs on countertop slabs or islands (left, right, front, back)'),
+      material: MaterialSpecSchema.optional().describe(
+        'Optional per-element 3D material override ({ color, secondaryColor, pattern, roughness, metalness, tileScale })'
+      ),
       drawerHeights: z
         .array(DimValueSchema)
         .max(6)
@@ -700,6 +790,11 @@ export function createBuilderGraidMcpServer(
       if (args.doors !== undefined) el.doors = args.doors;
       if (args.drawers !== undefined) el.drawers = args.drawers;
       if (args.hingeSide !== undefined) el.hingeSide = args.hingeSide;
+      if (args.doorStyle !== undefined) el.doorStyle = args.doorStyle;
+      if (args.panelReady !== undefined) el.panelReady = args.panelReady;
+      if (args.interiorLight !== undefined) el.interiorLight = args.interiorLight;
+      if (args.waterfallSides !== undefined) el.waterfallSides = args.waterfallSides;
+      if (args.material !== undefined) el.material = { ...(el.material ?? {}), ...args.material };
       if (args.drawerHeights !== undefined) {
         el.drawerHeights = resolveDimArray(args.drawerHeights, u);
         if (args.drawers === undefined && el.doors === 0 && el.drawerHeights?.length) {
@@ -734,6 +829,7 @@ export function createBuilderGraidMcpServer(
           hingeSide:
             args.backFace.hingeSide ??
             (nextStyle === 'cabinets' ? (el.backFace?.hingeSide ?? 'both') : 'none'),
+          doorStyle: args.backFace.doorStyle ?? el.backFace?.doorStyle,
           drawerHeights: args.backFace.drawerHeights ?? el.backFace?.drawerHeights,
           doorWidths: args.backFace.doorWidths ?? el.backFace?.doorWidths,
           panels: args.backFace.panels ?? el.backFace?.panels,
@@ -789,6 +885,10 @@ export function createBuilderGraidMcpServer(
             elevation: DimValueSchema.optional(),
             rotation: RotationSchema.optional(),
             wallId: z.string().optional(),
+            doorStyle: DoorStyleSchema.optional(),
+            panelReady: z.boolean().optional(),
+            interiorLight: z.boolean().optional(),
+            material: MaterialSpecSchema.optional(),
             notes: z.string().optional(),
           })
         )
@@ -833,6 +933,10 @@ export function createBuilderGraidMcpServer(
         if (upd.elevation !== undefined) el.elevation = resolveDim(upd.elevation, u) ?? el.elevation;
         if (upd.rotation !== undefined) el.rotation = upd.rotation;
         if (upd.wallId !== undefined) el.wallId = upd.wallId;
+        if (upd.doorStyle !== undefined) el.doorStyle = upd.doorStyle;
+        if (upd.panelReady !== undefined) el.panelReady = upd.panelReady;
+        if (upd.interiorLight !== undefined) el.interiorLight = upd.interiorLight;
+        if (upd.material !== undefined) el.material = { ...(el.material ?? {}), ...upd.material };
         if (upd.notes !== undefined) el.notes = upd.notes;
         updatedCount++;
       }
