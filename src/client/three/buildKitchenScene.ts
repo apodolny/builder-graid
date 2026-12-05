@@ -1835,12 +1835,33 @@ export function buildKitchenScene(
     root.add(ref.group);
   }
 
-  // 4. Backsplash Tile Strips behind perimeter countertop elements (uses configurable materials.backsplash!)
+  // 4. Backsplash Tile Strips behind perimeter countertop elements (clipped to any overlapping window sill!)
   for (const el of option.elements) {
     if (!el.countertop || el.category === 'island' || el.category === 'upper_cabinet') continue;
     if (isCountertopOnlyElement(el) && !el.wallId) continue;
     const fp = getElementFootprint(el);
-    const tileH = 18 * IN_TO_FT;
+
+    let bsHeightIn = 18;
+    const wallObj = walls.find((w) => w.id === el.wallId);
+    if (wallObj) {
+      const wLen = getWallLength(wallObj) || 1;
+      const ux = (wallObj.x2 - wallObj.x1) / wLen;
+      const uy = (wallObj.y2 - wallObj.y1) / wLen;
+      const alongCenter = (fp.cx - wallObj.x1) * ux + (fp.cy - wallObj.y1) * uy;
+      const halfSpan = (Math.abs(ux) > 0.5 ? fp.w : fp.h) / 2;
+      const elStart = alongCenter - halfSpan;
+      const elEnd = alongCenter + halfSpan;
+
+      for (const op of openings) {
+        if (op.wallId !== wallObj.id) continue;
+        if (elEnd > op.offset + 1 && elStart < op.offset + op.width - 1) {
+          bsHeightIn = Math.min(bsHeightIn, Math.max(0, op.sillHeight - 36));
+        }
+      }
+    }
+
+    if (bsHeightIn <= 0.5) continue;
+    const tileH = bsHeightIn * IN_TO_FT;
     const tileY = 36 * IN_TO_FT + tileH / 2;
     const bs = makeBox(el.width * IN_TO_FT, tileH, 0.03, bank.backsplash, bank.edgeLine, false, false);
     const holder = new THREE.Group();
