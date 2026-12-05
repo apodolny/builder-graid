@@ -1,0 +1,18 @@
+src/client/components/ElevationCanvas.tsx
+  h_055fcae68c5c72 782-819,1073-1075
+src/shared/geometry.ts
+  h_055fcae68c5c72 184-189,307-317,320-341,349,359,370,546-589,605,619-625,627,630,650
+tests/builderGraid.test.ts
+  h_055fcae68c5c72 98-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9f2931cc8c80109f3cec678ba78047a626a27f3d",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
