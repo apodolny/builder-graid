@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  Armchair,
   Box,
   Compass,
   Eye,
   Footprints,
   Lightbulb,
+  Minus,
   Moon,
   Palette,
+  Plus,
   RotateCcw,
   Sun,
 } from 'lucide-react';
@@ -20,9 +23,19 @@ import {
   IN_TO_FT,
   type BuiltKitchenScene,
   type LightingMood3D,
-  type ObstacleBox2D,
   type RenderStyle3D,
 } from '../three/buildKitchenScene';
+import {
+  clampEyeHeightIn,
+  collidesWithObstacles,
+  computeSeatCameraPose,
+  DEFAULT_STANDING_EYE_IN,
+  deriveSeatedEyeHeights,
+  findSafeWalkSpot,
+  MAX_EYE_HEIGHT_IN,
+  MIN_EYE_HEIGHT_IN,
+  type WalkPosture,
+} from '../three/walkthroughCamera';
 
 import type { SelectionTarget } from './PlanCanvas';
 
@@ -34,63 +47,7 @@ interface Kitchen3DViewProps {
 }
 
 type CameraMode = 'orbit' | 'walk';
-type ViewPreset = 'dollhouse' | 'entry' | 'island' | 'sink' | 'cooktop';
-
-const EYE_HEIGHT_FT = 5.5; // 5'-6" standing eye level
-const PLAYER_RADIUS_FT = 0.72;
-
-function collidesWithObstacles(
-  x: number,
-  z: number,
-  obstacles: ObstacleBox2D[],
-  roomW: number,
-  roomD: number
-): boolean {
-  const wallPad = 0.85;
-  if (x < wallPad || x > roomW - wallPad || z < wallPad || z > roomD - wallPad) {
-    return true;
-  }
-  for (const box of obstacles) {
-    if (
-      x + PLAYER_RADIUS_FT > box.minX &&
-      x - PLAYER_RADIUS_FT < box.maxX &&
-      z + PLAYER_RADIUS_FT > box.minZ &&
-      z - PLAYER_RADIUS_FT < box.maxZ
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function findSafeWalkSpot(
-  preferredX: number,
-  preferredZ: number,
-  obstacles: ObstacleBox2D[],
-  roomW: number,
-  roomD: number
-): { x: number; z: number } {
-  const clampX = (v: number) => Math.max(1.1, Math.min(roomW - 1.1, v));
-  const clampZ = (v: number) => Math.max(1.1, Math.min(roomD - 1.1, v));
-
-  const px = clampX(preferredX);
-  const pz = clampZ(preferredZ);
-  if (!collidesWithObstacles(px, pz, obstacles, roomW, roomD)) {
-    return { x: px, z: pz };
-  }
-
-  // Spiral search for nearest collision-free standing point
-  for (let radius = 0.5; radius <= 8; radius += 0.5) {
-    for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 6) {
-      const cx = clampX(px + Math.cos(angle) * radius);
-      const cz = clampZ(pz + Math.sin(angle) * radius);
-      if (!collidesWithObstacles(cx, cz, obstacles, roomW, roomD)) {
-        return { x: cx, z: cz };
-      }
-    }
-  }
-  return { x: roomW / 2, z: roomD / 2 };
-}
+type ViewPreset = 'dollhouse' | 'entry' | 'island' | 'sink' | 'cooktop' | 'dining';
 
 export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   project,
@@ -102,17 +59,62 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
+  const ceilingHeightIn = project.room.ceilingHeight || 96;
+  const maxEyeHeightIn = Math.max(
+    MIN_EYE_HEIGHT_IN + 6,
+    Math.min(MAX_EYE_HEIGHT_IN, ceilingHeightIn - 6)
+  );
+
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [renderStyle, setRenderStyle] = useState<RenderStyle3D>('realistic');
   const [lightingMood, setLightingMood] = useState<LightingMood3D>('daylight');
   const [smartCutaway, setSmartCutaway] = useState<boolean>(true);
   const [showMepLights, setShowMepLights] = useState<boolean>(true);
   const [activePreset, setActivePreset] = useState<ViewPreset>('dollhouse');
+  const [posture, setPosture] = useState<WalkPosture>('stand');
+  const [eyeHeightsIn, setEyeHeightsIn] = useState<Record<WalkPosture, number>>(() => ({
+    stand: DEFAULT_STANDING_EYE_IN,
+    ...deriveSeatedEyeHeights(DEFAULT_STANDING_EYE_IN, ceilingHeightIn),
+  }));
   const [webglError, setWebglError] = useState<string | null>(null);
   const [hudCoords, setHudCoords] = useState<{ xIn: number; yIn: number }>({
     xIn: project.room.width / 2,
     yIn: project.room.depth / 2,
   });
+
+  const activeEyeHeightIn = clampEyeHeightIn(eyeHeightsIn[posture], ceilingHeightIn);
+  const targetEyeHeightFtRef = useRef<number>(activeEyeHeightIn * IN_TO_FT);
+  targetEyeHeightFtRef.current = activeEyeHeightIn * IN_TO_FT;
+
+  const postureRef = useRef<WalkPosture>(posture);
+  postureRef.current = posture;
+  const ceilingHeightInRef = useRef<number>(ceilingHeightIn);
+  ceilingHeightInRef.current = ceilingHeightIn;
+  const seatCycleIdxRef = useRef<number>(0);
+
+  const seatingElements = useMemo(
+    () => option.elements.filter((e) => e.category === 'seating'),
+    [option.elements]
+  );
+  const hasDiningTable = useMemo(
+    () => option.elements.some((e) => e.category === 'furniture'),
+    [option.elements]
+  );
+
+  // Update active posture's eye height (adjusting stand height also keeps sit/stool proportional)
+  const updateEyeHeightIn = useCallback((nextIn: number, forPosture?: WalkPosture) => {
+    const p = forPosture ?? postureRef.current;
+    const clamped = clampEyeHeightIn(nextIn, ceilingHeightInRef.current);
+    setEyeHeightsIn((prev) => {
+      if (p === 'stand') {
+        return {
+          stand: clamped,
+          ...deriveSeatedEyeHeights(clamped, ceilingHeightInRef.current),
+        };
+      }
+      return { ...prev, [p]: clamped };
+    });
+  }, []);
 
   // Mutable refs shared with the requestAnimationFrame loop
   const cameraModeRef = useRef<CameraMode>(cameraMode);
@@ -128,7 +130,11 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   const builtRef = useRef<BuiltKitchenScene | null>(null);
 
   const walkPoseRef = useRef({
-    pos: new THREE.Vector3(project.room.width * IN_TO_FT * 0.72, EYE_HEIGHT_FT, project.room.depth * IN_TO_FT * 0.78),
+    pos: new THREE.Vector3(
+      project.room.width * IN_TO_FT * 0.72,
+      DEFAULT_STANDING_EYE_IN * IN_TO_FT,
+      project.room.depth * IN_TO_FT * 0.78
+    ),
     yaw: Math.PI * 0.25, // Looking toward NW corner
     pitch: -0.06,
   });
@@ -223,16 +229,27 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
           lookZ = fp.cy * IN_TO_FT;
           lookY = 3.6;
         }
+      } else if (preset === 'dining') {
+        const table = option.elements.find((e) => e.category === 'furniture');
+        if (table) {
+          const fp = getElementFootprint(table);
+          targetX = fp.cx * IN_TO_FT + (fp.w * IN_TO_FT * 0.5 + 3.2);
+          targetZ = fp.cy * IN_TO_FT + (fp.h * IN_TO_FT * 0.5 + 2.4);
+          lookX = fp.cx * IN_TO_FT;
+          lookZ = fp.cy * IN_TO_FT;
+          lookY = 2.8;
+        }
       }
 
+      const eyeFt = targetEyeHeightFtRef.current;
       const safe = findSafeWalkSpot(targetX, targetZ, built.obstacles, roomW, roomD);
       const dx = lookX - safe.x;
       const dz = lookZ - safe.z;
       const horiz = Math.hypot(dx, dz) || 1;
       const yaw = Math.atan2(-dx, -dz);
-      const pitch = Math.max(-0.6, Math.min(0.45, Math.atan2(lookY - EYE_HEIGHT_FT, horiz)));
+      const pitch = Math.max(-0.6, Math.min(0.45, Math.atan2(lookY - eyeFt, horiz)));
 
-      walkPoseRef.current.pos.set(safe.x, EYE_HEIGHT_FT, safe.z);
+      walkPoseRef.current.pos.set(safe.x, eyeFt, safe.z);
       walkPoseRef.current.yaw = yaw;
       walkPoseRef.current.pitch = pitch;
 
@@ -244,6 +261,47 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     },
     [option.elements, applyWalkCamera]
   );
+
+  // Hop directly onto a dining chair, bench, or counter stool in Walkthrough mode
+  const sitInNextSeat = useCallback(() => {
+    const cam = cameraRef.current;
+    const controls = controlsRef.current;
+    const built = builtRef.current;
+    if (!cam || !controls || !built || seatingElements.length === 0) return;
+
+    const selectedSeat =
+      selection?.kind === 'element'
+        ? seatingElements.find((s) => s.id === selection.id)
+        : undefined;
+    const seat =
+      selectedSeat ?? seatingElements[seatCycleIdxRef.current % seatingElements.length];
+    seatCycleIdxRef.current = (seatCycleIdxRef.current + 1) % seatingElements.length;
+
+    const nextPosture: 'sit' | 'stool' = seat.type === 'bar_stool' ? 'stool' : 'sit';
+    const nextEyeIn = clampEyeHeightIn(eyeHeightsIn[nextPosture], ceilingHeightInRef.current);
+    const { width: roomW, depth: roomD } = built.roomSizeFt;
+    const pose = computeSeatCameraPose(
+      seat,
+      option.elements,
+      built.obstacles,
+      roomW,
+      roomD,
+      nextEyeIn
+    );
+
+    setPosture(pose.posture);
+    targetEyeHeightFtRef.current = nextEyeIn * IN_TO_FT;
+    walkPoseRef.current.pos.set(pose.x, nextEyeIn * IN_TO_FT, pose.z);
+    walkPoseRef.current.yaw = pose.yaw;
+    walkPoseRef.current.pitch = pose.pitch;
+
+    controls.enabled = false;
+    cam.fov = 62;
+    cam.updateProjectionMatrix();
+    setCameraMode('walk');
+    setActivePreset(pose.posture === 'stool' ? 'island' : 'dining');
+    applyWalkCamera();
+  }, [seatingElements, selection, eyeHeightsIn, option.elements, applyWalkCamera]);
 
   // Switch cleanly between Orbit and Walkthrough when mode button is clicked
   const switchCameraMode = useCallback(
@@ -312,7 +370,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     });
     ro.observe(container);
 
-    // Keyboard listeners for WASD / Arrow walkthrough
+    // Keyboard listeners for WASD / Arrow walkthrough + C (sit/stand) + Q/E (eye height)
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -322,6 +380,20 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
         if (cameraModeRef.current === 'walk') {
           e.preventDefault();
         }
+        return;
+      }
+      if (cameraModeRef.current !== 'walk') return;
+      if (k === 'c' && !e.repeat) {
+        e.preventDefault();
+        setPosture((prev) => (prev === 'stand' ? 'sit' : 'stand'));
+      } else if (k === 'e' || k === '=' || k === '+') {
+        e.preventDefault();
+        const curIn = Math.round(targetEyeHeightFtRef.current / IN_TO_FT);
+        updateEyeHeightIn(curIn + 1);
+      } else if (k === 'q' || k === '-' || k === '_') {
+        e.preventDefault();
+        const curIn = Math.round(targetEyeHeightFtRef.current / IN_TO_FT);
+        updateEyeHeightIn(curIn - 1);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -419,7 +491,8 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
           if (keys.has('a') || keys.has('arrowleft')) strafe -= 1;
 
           if (fwd !== 0 || strafe !== 0) {
-            const speed = keys.has('shift') ? 8.5 : 4.8; // ft/s
+            const baseSpeed = postureRef.current === 'stand' ? 4.8 : 3.4;
+            const speed = keys.has('shift') ? baseSpeed * 1.75 : baseSpeed; // ft/s
             const yaw = walkPoseRef.current.yaw;
             const forwardX = -Math.sin(yaw);
             const forwardZ = -Math.cos(yaw);
@@ -443,6 +516,15 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
             if (!collidesWithObstacles(cur.x, nextZ, built.obstacles, rw, rd)) {
               cur.z = nextZ;
             }
+          }
+
+          // Smoothly glide vertical eye height when changing walking height or sitting/standing
+          const curY = walkPoseRef.current.pos.y;
+          const targetY = targetEyeHeightFtRef.current;
+          if (Math.abs(targetY - curY) > 0.002) {
+            walkPoseRef.current.pos.y = curY + (targetY - curY) * Math.min(1, dt * 11);
+          } else {
+            walkPoseRef.current.pos.y = targetY;
           }
 
           applyWalkCamera();
@@ -500,7 +582,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       controls.dispose();
       renderer.dispose();
     };
-  }, [applyWalkCamera]);
+  }, [applyWalkCamera, updateEyeHeightIn]);
 
   // Rebuild 3D kitchen geometry whenever project, active option, visual style, or lighting mood changes
   useEffect(() => {
@@ -548,6 +630,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     { id: 'island', label: 'Island' },
     { id: 'sink', label: 'Sink' },
     { id: 'cooktop', label: 'Cooktop' },
+    ...(hasDiningTable ? [{ id: 'dining' as const, label: 'Dining' }] : []),
   ];
 
   return (
@@ -708,25 +791,106 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       </div>
 
       {/* Bottom Walkthrough / Orbit HUD */}
-      <div className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 bg-[#131820]/92 backdrop-blur border border-slate-700/80 rounded-xl px-4 py-2 shadow-2xl text-[11px]">
+      <div className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-10 max-w-[96%] flex flex-col items-center gap-1.5 bg-[#131820]/94 backdrop-blur border border-slate-700/80 rounded-xl px-3.5 py-2 shadow-2xl text-[11px]">
         {cameraMode === 'walk' ? (
           <>
-            <span className="font-mono-arch text-amber-300 font-semibold">WALKTHROUGH</span>
-            <span className="text-slate-600">|</span>
-            <span className="text-slate-300">
-              <strong className="text-white">WASD / Arrows</strong> to walk ·{' '}
-              <strong className="text-white">Drag</strong> to look ·{' '}
-              <strong className="text-white">Shift</strong> faster
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="font-mono-arch text-slate-400">
-              Pos: {formatDimension(hudCoords.xIn, project.meta.units)},{' '}
-              {formatDimension(hudCoords.yIn, project.meta.units)} · Eye:{' '}
-              {formatDimension(EYE_HEIGHT_FT / IN_TO_FT, project.meta.units)}
-            </span>
+            {/* Top Row: Posture Switch (Stand / Sit / Stool) + Walking Eye Height Slider + Take a Seat */}
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {/* Posture Toggle */}
+              <div className="flex items-center bg-slate-950/80 border border-slate-700/80 rounded-lg p-0.5">
+                {(
+                  [
+                    { id: 'stand' as const, label: 'Stand', title: 'Standing walking eye height (C to toggle)' },
+                    { id: 'sit' as const, label: 'Sit', title: 'Dining chair seated eye height (C to toggle)' },
+                    { id: 'stool' as const, label: 'Stool', title: 'Counter stool seated eye height' },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => setPosture(p.id)}
+                    title={p.title}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition ${
+                      posture === p.id
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {p.id === 'stand' ? (
+                      <Footprints className="w-3 h-3" />
+                    ) : (
+                      <Armchair className="w-3 h-3" />
+                    )}
+                    <span>{p.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Eye Height Slider & Stepper */}
+              <div className="flex items-center gap-1.5 bg-slate-950/60 border border-slate-800 rounded-lg px-2 py-0.5">
+                <span className="text-[10px] font-mono-arch uppercase text-slate-400">Eye</span>
+                <button
+                  type="button"
+                  onClick={() => updateEyeHeightIn(activeEyeHeightIn - 1)}
+                  title="Lower eye height 1 inch (Q)"
+                  className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-slate-800"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <input
+                  type="range"
+                  aria-label="Walkthrough eye height"
+                  min={MIN_EYE_HEIGHT_IN}
+                  max={maxEyeHeightIn}
+                  step={1}
+                  value={activeEyeHeightIn}
+                  onChange={(e) => updateEyeHeightIn(Number(e.target.value))}
+                  className="w-24 sm:w-28 accent-amber-500 cursor-pointer h-1.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => updateEyeHeightIn(activeEyeHeightIn + 1)}
+                  title="Raise eye height 1 inch (E)"
+                  className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-slate-800"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+                <span className="font-mono-arch text-amber-300 font-semibold min-w-[44px] text-right">
+                  {formatDimension(activeEyeHeightIn, project.meta.units)}
+                </span>
+              </div>
+
+              {/* Optional Quick Seat Snap when dining chairs, benches, or stools exist */}
+              {seatingElements.length > 0 && (
+                <button
+                  type="button"
+                  onClick={sitInNextSeat}
+                  title="Jump into a dining chair, bench, or counter stool (click again to cycle seats)"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-medium transition"
+                >
+                  <Armchair className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Take a Seat</span>
+                </button>
+              )}
+            </div>
+
+            {/* Bottom Row: Keyboard Hints & Live Coordinates */}
+            <div className="flex flex-wrap items-center justify-center gap-2 text-[10.5px] text-slate-400">
+              <span className="text-slate-300">
+                <strong className="text-white">WASD</strong> walk ·{' '}
+                <strong className="text-white">Drag</strong> look ·{' '}
+                <strong className="text-white">C</strong> sit/stand ·{' '}
+                <strong className="text-white">Q/E</strong> height ·{' '}
+                <strong className="text-white">Shift</strong> faster
+              </span>
+              <span className="text-slate-600">|</span>
+              <span className="font-mono-arch text-slate-400">
+                Pos: {formatDimension(hudCoords.xIn, project.meta.units)},{' '}
+                {formatDimension(hudCoords.yIn, project.meta.units)}
+              </span>
+            </div>
           </>
         ) : (
-          <>
+          <div className="flex items-center gap-3">
             <span className="font-mono-arch text-sky-300 font-semibold">ORBIT / DOLLHOUSE</span>
             <span className="text-slate-600">|</span>
             <span className="text-slate-300">
@@ -738,7 +902,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
             <span className="text-slate-400 truncate max-w-[240px]">
               {option.finishPalette.cabinetColor}
             </span>
-          </>
+          </div>
         )}
       </div>
     </div>

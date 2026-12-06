@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildKitchenScene, IN_TO_FT } from '../src/client/three/buildKitchenScene';
+import {
+  clampEyeHeightIn,
+  collidesWithObstacles,
+  computeSeatCameraPose,
+  DEFAULT_STANDING_EYE_IN,
+  deriveSeatedEyeHeights,
+} from '../src/client/three/walkthroughCamera';
 import { KitchenElementSchema } from '../src/shared/schema';
-import { createStarterProject } from '../src/shared/templates';
+import { buildDiningSetElements, createStarterProject } from '../src/shared/templates';
 
 describe('3D countertop-only spans', () => {
   it('renders the island stone at its saved height without a protruding cabinet body', () => {
@@ -162,6 +169,62 @@ describe('3D countertop-only spans', () => {
 
       // Tables should block first-person walking, while chairs & benches do not
       expect(scene.obstacles).toHaveLength(2);
+    } finally {
+      scene.dispose();
+    }
+  });
+});
+
+describe('3D walkthrough eye height & sitting posture helpers', () => {
+  it('clamps walking eye height to room ceiling and derives realistic dining & stool seated heights', () => {
+    expect(clampEyeHeightIn(66, 96)).toBe(66);
+    expect(clampEyeHeightIn(18, 96)).toBe(30);
+    expect(clampEyeHeightIn(92, 96)).toBe(84);
+    expect(clampEyeHeightIn(80, 82)).toBe(76);
+
+    const std = deriveSeatedEyeHeights(DEFAULT_STANDING_EYE_IN, 96);
+    expect(std.sit).toBe(44); // 3'-8" dining chair eye level
+    expect(std.stool).toBe(51); // 4'-3" counter stool eye level
+
+    const tall = deriveSeatedEyeHeights(74, 96);
+    expect(tall.sit).toBe(52);
+    expect(tall.stool).toBe(59);
+  });
+
+  it('computes collision-free seated poses facing the dining table or island', () => {
+    const project = createStarterProject();
+    const option = project.options[0];
+    const diningSet = buildDiningSetElements({
+      shape: 'rectangular',
+      x: 48,
+      y: 60,
+      width: 60,
+      depth: 36,
+      chairCount: 4,
+    });
+    option.elements = diningSet.elements;
+
+    const scene = buildKitchenScene(project, option, 'clay', 'daylight');
+    try {
+      const chair = diningSet.seating[0];
+      const pose = computeSeatCameraPose(
+        chair,
+        option.elements,
+        scene.obstacles,
+        scene.roomSizeFt.width,
+        scene.roomSizeFt.depth,
+        44
+      );
+      expect(pose.posture).toBe('sit');
+      expect(
+        collidesWithObstacles(
+          pose.x,
+          pose.z,
+          scene.obstacles,
+          scene.roomSizeFt.width,
+          scene.roomSizeFt.depth
+        )
+      ).toBe(false);
     } finally {
       scene.dispose();
     }
