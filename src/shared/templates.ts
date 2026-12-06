@@ -3,6 +3,7 @@ import { getElementFootprint } from './geometry.js';
 import type {
   DesignOption,
   KitchenElement,
+  MaterialSpec,
   MepItem,
   Opening,
   Project,
@@ -755,5 +756,252 @@ export function createStarterProject(): Project {
     costCatalog: { ...DEFAULT_COST_CATALOG },
     activeOptionId: optA.id,
     options: [optA, optB, optC],
+  };
+}
+
+export interface DiningSetOptions {
+  shape?: 'rectangular' | 'round';
+  x: number;
+  y: number;
+  width?: number;
+  depth?: number;
+  height?: number;
+  rotation?: Rotation;
+  chairCount?: number;
+  includeBench?: boolean;
+  code?: string;
+  name?: string;
+  tableMaterial?: MaterialSpec;
+  chairMaterial?: MaterialSpec;
+  notes?: string;
+}
+
+/**
+ * Create a dining table together with properly positioned and inward-facing
+ * dining chairs (and an optional dining bench along one long side).
+ */
+export function buildDiningSetElements(opts: DiningSetOptions): {
+  table: KitchenElement;
+  seating: KitchenElement[];
+  elements: KitchenElement[];
+} {
+  const shape = opts.shape ?? 'rectangular';
+  const rotation: Rotation = opts.rotation ?? 0;
+  const chairCount = Math.max(0, Math.min(8, Math.round(opts.chairCount ?? 4)));
+  const includeBench = shape === 'rectangular' && Boolean(opts.includeBench);
+
+  const defaultW = shape === 'round' ? 48 : chairCount >= 6 ? 78 : 60;
+  const defaultD = shape === 'round' ? defaultW : chairCount >= 6 ? 38 : 36;
+  const tableW = opts.width ?? defaultW;
+  const tableD = shape === 'round' ? (opts.depth ?? tableW) : (opts.depth ?? defaultD);
+  const tableH = opts.height ?? 30;
+
+  const table: KitchenElement = {
+    id: makeId('el'),
+    code: opts.code ?? (shape === 'round' ? `RT${Math.round(tableW)}` : `DT${Math.round(tableW)}`),
+    name:
+      opts.name ??
+      (shape === 'round'
+        ? `${Math.round(tableW)}" Round Dining Table`
+        : `${Math.round(tableW)}"×${Math.round(tableD)}" Dining Table`),
+    category: 'furniture',
+    type: shape === 'round' ? 'round_table' : 'dining_table',
+    x: Math.round(opts.x * 10) / 10,
+    y: Math.round(opts.y * 10) / 10,
+    width: tableW,
+    depth: tableD,
+    height: tableH,
+    elevation: 0,
+    rotation,
+    doors: 0,
+    drawers: 0,
+    hingeSide: 'none',
+    countertop: false,
+    material: opts.tableMaterial,
+    unitCost: shape === 'round' ? 1150 : tableW >= 72 ? 1850 : 1250,
+    notes: opts.notes,
+  };
+
+  const fp = getElementFootprint(table);
+  const seating: KitchenElement[] = [];
+  const chairW = 19;
+  const chairD = 20;
+  const tuck = 6; // tuck 6" of chair depth under the tabletop overhang
+
+  let chairIdx = 1;
+  const pushChair = (cx: number, cy: number, rot: Rotation) => {
+    const rotW = rot === 90 || rot === 270 ? chairD : chairW;
+    const rotH = rot === 90 || rot === 270 ? chairW : chairD;
+    seating.push({
+      id: makeId('el'),
+      code: `CHR${chairIdx++}`,
+      name: 'Dining Chair',
+      category: 'seating',
+      type: 'dining_chair',
+      x: Math.round((cx - rotW / 2) * 10) / 10,
+      y: Math.round((cy - rotH / 2) * 10) / 10,
+      width: chairW,
+      depth: chairD,
+      height: 32,
+      elevation: 0,
+      rotation: rot,
+      doors: 0,
+      drawers: 0,
+      hingeSide: 'none',
+      countertop: false,
+      material: opts.chairMaterial,
+      unitCost: 280,
+    });
+  };
+
+  if (shape === 'round') {
+    const rx = fp.w / 2;
+    const ry = fp.h / 2;
+    for (let i = 0; i < chairCount; i++) {
+      // Distribute chairs radially starting from North (-PI/2)
+      const angle = -Math.PI / 2 + (i * Math.PI * 2) / chairCount;
+      const distX = rx + chairD / 2 - tuck;
+      const distY = ry + chairD / 2 - tuck;
+      const cx = fp.cx + Math.cos(angle) * distX;
+      const cy = fp.cy + Math.sin(angle) * distY;
+      // Pick cardinal rotation facing toward table center
+      const dx = fp.cx - cx;
+      const dy = fp.cy - cy;
+      const rot: Rotation =
+        Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? 0 : 180) : dx >= 0 ? 270 : 90;
+      pushChair(cx, cy, rot);
+    }
+  } else {
+    const horizontal = fp.w >= fp.h;
+    const longSpan = horizontal ? fp.w : fp.h;
+    const maxPerLongSide = Math.max(1, Math.min(4, Math.floor((longSpan - 6) / 22)));
+
+    if (includeBench) {
+      const benchLen = Math.max(36, Math.round(longSpan - 12));
+      const benchDepth = 16;
+      const benchTuck = 4;
+      if (horizontal) {
+        seating.push({
+          id: makeId('el'),
+          code: `BCH${benchLen}`,
+          name: `${benchLen}" Dining Bench`,
+          category: 'seating',
+          type: 'dining_bench',
+          x: Math.round((fp.cx - benchLen / 2) * 10) / 10,
+          y: Math.round((fp.y + fp.h - benchTuck) * 10) / 10,
+          width: benchLen,
+          depth: benchDepth,
+          height: 18,
+          elevation: 0,
+          rotation: 180,
+          doors: 0,
+          drawers: 0,
+          hingeSide: 'none',
+          countertop: false,
+          material: opts.tableMaterial,
+          unitCost: 580,
+        });
+      } else {
+        seating.push({
+          id: makeId('el'),
+          code: `BCH${benchLen}`,
+          name: `${benchLen}" Dining Bench`,
+          category: 'seating',
+          type: 'dining_bench',
+          x: Math.round((fp.x + fp.w - benchTuck) * 10) / 10,
+          y: Math.round((fp.cy - benchLen / 2) * 10) / 10,
+          width: benchLen,
+          depth: benchDepth,
+          height: 18,
+          elevation: 0,
+          rotation: 90,
+          doors: 0,
+          drawers: 0,
+          hingeSide: 'none',
+          countertop: false,
+          material: opts.tableMaterial,
+          unitCost: 580,
+        });
+      }
+
+      // Place remaining chairs on the opposite long side, then the two short ends
+      const sideA = Math.min(chairCount, maxPerLongSide);
+      let rem = chairCount - sideA;
+      const end1 = rem > 0 ? 1 : 0;
+      rem -= end1;
+      const end2 = rem > 0 ? 1 : 0;
+
+      for (let i = 0; i < sideA; i++) {
+        const frac = (i + 0.5) / sideA;
+        if (horizontal) {
+          pushChair(fp.x + fp.w * frac, fp.y - chairD / 2 + tuck, 0);
+        } else {
+          pushChair(fp.x - chairD / 2 + tuck, fp.y + fp.h * frac, 270);
+        }
+      }
+      if (end1) {
+        if (horizontal) pushChair(fp.x - chairD / 2 + tuck, fp.cy, 270);
+        else pushChair(fp.cx, fp.y - chairD / 2 + tuck, 0);
+      }
+      if (end2) {
+        if (horizontal) pushChair(fp.x + fp.w + chairD / 2 - tuck, fp.cy, 90);
+        else pushChair(fp.cx, fp.y + fp.h + chairD / 2 - tuck, 180);
+      }
+    } else {
+      // Standard chair arrangement around all 4 sides
+      let sideA = 0;
+      let sideB = 0;
+      let end1 = 0;
+      let end2 = 0;
+
+      if (chairCount <= 2) {
+        sideA = chairCount >= 1 ? 1 : 0;
+        sideB = chairCount >= 2 ? 1 : 0;
+      } else if (chairCount <= 4) {
+        sideA = Math.min(maxPerLongSide, Math.ceil(chairCount / 2));
+        sideB = Math.min(maxPerLongSide, Math.floor(chairCount / 2));
+        let rem = chairCount - sideA - sideB;
+        if (rem > 0) {
+          end1 = 1;
+          rem--;
+        }
+        if (rem > 0) end2 = 1;
+      } else if (chairCount === 6 && longSpan >= 84) {
+        sideA = 3;
+        sideB = 3;
+      } else {
+        // Put 1 chair on each head end (when count >= 5) and split the rest across the two long sides
+        end1 = 1;
+        end2 = chairCount >= 6 ? 1 : 0;
+        const sidesTotal = chairCount - end1 - end2;
+        sideA = Math.min(maxPerLongSide, Math.ceil(sidesTotal / 2));
+        sideB = Math.min(maxPerLongSide, sidesTotal - sideA);
+      }
+
+      for (let i = 0; i < sideA; i++) {
+        const frac = (i + 0.5) / sideA;
+        if (horizontal) pushChair(fp.x + fp.w * frac, fp.y - chairD / 2 + tuck, 0);
+        else pushChair(fp.x - chairD / 2 + tuck, fp.y + fp.h * frac, 270);
+      }
+      for (let i = 0; i < sideB; i++) {
+        const frac = (i + 0.5) / sideB;
+        if (horizontal) pushChair(fp.x + fp.w * frac, fp.y + fp.h + chairD / 2 - tuck, 180);
+        else pushChair(fp.x + fp.w + chairD / 2 - tuck, fp.y + fp.h * frac, 90);
+      }
+      if (end1) {
+        if (horizontal) pushChair(fp.x - chairD / 2 + tuck, fp.cy, 270);
+        else pushChair(fp.cx, fp.y - chairD / 2 + tuck, 0);
+      }
+      if (end2) {
+        if (horizontal) pushChair(fp.x + fp.w + chairD / 2 - tuck, fp.cy, 90);
+        else pushChair(fp.cx, fp.y + fp.h + chairD / 2 - tuck, 180);
+      }
+    }
+  }
+
+  return {
+    table,
+    seating,
+    elements: [table, ...seating],
   };
 }

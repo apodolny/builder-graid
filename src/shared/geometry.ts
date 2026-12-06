@@ -272,7 +272,13 @@ export function resolveElementFaceConfig(
   el: KitchenElement,
   face: 'front' | 'back'
 ): EffectiveFaceConfig {
-  if (isCountertopOnlyElement(el) || isFloatingShelfElement(el) || isBlankPanelElement(el)) {
+  if (
+    isCountertopOnlyElement(el) ||
+    isFloatingShelfElement(el) ||
+    isBlankPanelElement(el) ||
+    el.category === 'furniture' ||
+    el.category === 'seating'
+  ) {
     return {
       style: 'plain_panel',
       doors: 0,

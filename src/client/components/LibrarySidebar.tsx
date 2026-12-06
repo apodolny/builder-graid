@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Armchair,
   DoorOpen,
   Flame,
   LayoutGrid,
@@ -15,16 +16,18 @@ import { formatShortDim } from '@shared/units';
 interface LibrarySidebarProps {
   units: UnitSystem;
   onAddElement: (item: CatalogItem) => void;
+  onAddDiningSet?: (preset: 'rect_4' | 'rect_6' | 'round_4') => void;
   onAddMep: (item: MepCatalogItem) => void;
   onAddOpening: (type: OpeningType) => void;
   onAutoGenerateMep: () => void;
 }
 
-type PaletteTab = 'cabinets' | 'appliances' | 'openings' | 'mep';
+type PaletteTab = 'cabinets' | 'appliances' | 'dining' | 'openings' | 'mep';
 
 export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   units,
   onAddElement,
+  onAddDiningSet,
   onAddMep,
   onAddOpening,
   onAutoGenerateMep,
@@ -39,6 +42,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
       c.category !== 'appliance' &&
       c.category !== 'fixture' &&
       c.category !== 'seating' &&
+      c.category !== 'furniture' &&
       (!q ||
         c.name.toLowerCase().includes(q) ||
         c.code.toLowerCase().includes(q) ||
@@ -47,8 +51,17 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
 
   const applianceItems = ELEMENT_CATALOG.filter(
     (c) =>
-      (c.category === 'appliance' || c.category === 'fixture' || c.category === 'seating') &&
+      (c.category === 'appliance' || c.category === 'fixture') &&
       (!q || c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
+  );
+
+  const diningItems = ELEMENT_CATALOG.filter(
+    (c) =>
+      (c.category === 'furniture' || c.category === 'seating') &&
+      (!q ||
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q))
   );
 
   const mepItems = MEP_CATALOG.filter(
@@ -62,6 +75,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   const tabs: Array<{ id: PaletteTab; label: string; icon: React.ReactNode }> = [
     { id: 'cabinets', label: 'Cabs', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
     { id: 'appliances', label: 'Appl', icon: <Flame className="w-3.5 h-3.5" /> },
+    { id: 'dining', label: 'Dining', icon: <Armchair className="w-3.5 h-3.5" /> },
     { id: 'openings', label: 'Open', icon: <DoorOpen className="w-3.5 h-3.5" /> },
     { id: 'mep', label: 'MEP', icon: <Zap className="w-3.5 h-3.5" /> },
   ];
@@ -69,7 +83,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   return (
     <aside className="no-print w-64 shrink-0 bg-[#131820] border-r border-slate-800/90 flex flex-col overflow-hidden">
       <div className="p-2.5 border-b border-slate-800/80 space-y-2">
-        <div className="grid grid-cols-4 gap-1 bg-slate-950/70 p-0.5 rounded-lg border border-slate-800">
+        <div className="grid grid-cols-5 gap-1 bg-slate-950/70 p-0.5 rounded-lg border border-slate-800">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -148,6 +162,76 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
               </div>
             </button>
           ))}
+
+        {tab === 'dining' && (
+          <div className="space-y-2">
+            {onAddDiningSet && !q && (
+              <div className="space-y-1.5 pb-1.5 border-b border-slate-800/80">
+                <div className="text-[10px] font-mono-arch uppercase text-slate-500 px-1">
+                  Quick Dining Sets
+                </div>
+                {(
+                  [
+                    {
+                      preset: 'rect_4' as const,
+                      title: '60" Table + 4 Chairs',
+                      desc: '60"×36" wood table with 4 dining chairs',
+                    },
+                    {
+                      preset: 'rect_6' as const,
+                      title: '78" Table + 6 Chairs',
+                      desc: '78"×38" wood table with 6 dining chairs',
+                    },
+                    {
+                      preset: 'round_4' as const,
+                      title: '48" Round + 4 Chairs',
+                      desc: '48" pedestal table with 4 radial chairs',
+                    },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.preset}
+                    onClick={() => onAddDiningSet(s.preset)}
+                    className="w-full text-left p-2 rounded-lg bg-gradient-to-r from-emerald-500/15 to-amber-500/10 hover:from-emerald-500/25 hover:to-amber-500/20 border border-emerald-500/30 text-emerald-100 transition group"
+                  >
+                    <div className="text-xs font-semibold flex items-center justify-between">
+                      <span>{s.title}</span>
+                      <Plus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate mt-0.5">{s.desc}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="text-[10px] font-mono-arch uppercase text-slate-500 px-1">
+              Individual Pieces
+            </div>
+            {diningItems.map((item) => (
+              <button
+                key={item.key}
+                onClick={() => onAddElement(item)}
+                className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/90 hover:border-emerald-500/40 transition group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-arch text-[11px] font-bold text-emerald-300 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                    {item.code}
+                  </span>
+                  <span className="font-mono-arch text-[10px] text-slate-400">
+                    {formatShortDim(item.width, units)} × {formatShortDim(item.depth, units)}
+                  </span>
+                </div>
+                <div className="mt-1 text-xs font-medium text-slate-200 flex items-center justify-between">
+                  <span className="truncate">{item.name}</span>
+                  <Plus className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 shrink-0" />
+                </div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                  {item.description}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
 
         {tab === 'openings' && (
           <div className="space-y-2">

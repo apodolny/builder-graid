@@ -1381,8 +1381,192 @@ function buildElement3D(
     return finalize();
   }
 
-  // 4. Bar Stool
+  // 4. Dining Tables (Rectangular 4-Leg & Round Pedestal)
+  if (el.category === 'furniture') {
+    const tableMat = resolveMat(bank.shelf, bank.specs.shelves);
+    const topThick = Math.min(0.16, Math.max(0.1, 1.5 * IN_TO_FT));
+
+    if (el.type === 'round_table') {
+      const r = Math.min(w, d) / 2;
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.99, topThick, 32), tableMat);
+      top.position.set(0, h - topThick / 2, 0);
+      top.castShadow = true;
+      top.receiveShadow = true;
+      group.add(top);
+
+      // Underside mounting apron ring
+      const apronH = 0.12;
+      const apron = new THREE.Mesh(
+        new THREE.CylinderGeometry(r * 0.42, r * 0.36, apronH, 24),
+        tableMat
+      );
+      apron.position.set(0, h - topThick - apronH / 2, 0);
+      apron.castShadow = true;
+      group.add(apron);
+
+      // Sculpted central pedestal column
+      const baseH = 0.14;
+      const colH = Math.max(0.3, h - topThick - apronH - baseH);
+      const colR = Math.min(0.32, r * 0.18);
+      const column = new THREE.Mesh(
+        new THREE.CylinderGeometry(colR * 0.85, colR * 1.15, colH, 20),
+        tableMat
+      );
+      column.position.set(0, baseH + colH / 2, 0);
+      column.castShadow = true;
+      column.receiveShadow = true;
+      group.add(column);
+
+      // Circular base plinth
+      const plinth = new THREE.Mesh(
+        new THREE.CylinderGeometry(r * 0.46, r * 0.5, baseH, 24),
+        tableMat
+      );
+      plinth.position.set(0, baseH / 2, 0);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+      return finalize();
+    }
+
+    // Rectangular dining table: tabletop + recessed underside apron + 4 tapered legs
+    const tabletop = makeBox(w, topThick, d, tableMat, bank.edgeLine, addEdges);
+    tabletop.position.set(0, h - topThick / 2, 0);
+    group.add(tabletop);
+
+    const inset = Math.min(0.26, Math.min(w, d) * 0.1);
+    const apronH = 0.2;
+    const apronT = 0.08;
+    const apronY = h - topThick - apronH / 2;
+    const apronW = Math.max(0.2, w - inset * 2);
+    const apronD = Math.max(0.2, d - inset * 2);
+
+    for (const sz of [-1, 1]) {
+      const rail = makeBox(apronW, apronH, apronT, tableMat, bank.edgeLine, addEdges, false);
+      rail.position.set(0, apronY, sz * (apronD / 2 - apronT / 2));
+      group.add(rail);
+    }
+    for (const sx of [-1, 1]) {
+      const rail = makeBox(apronT, apronH, Math.max(0.1, apronD - apronT * 2), tableMat, bank.edgeLine, addEdges, false);
+      rail.position.set(sx * (apronW / 2 - apronT / 2), apronY, 0);
+      group.add(rail);
+    }
+
+    const legH = Math.max(0.3, h - topThick);
+    const legTopR = 0.1;
+    const legBotR = 0.068;
+    const lxOff = Math.max(0.1, apronW / 2 - legTopR * 0.8);
+    const lzOff = Math.max(0.1, apronD / 2 - legTopR * 0.8);
+    for (const [sx, sz] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ]) {
+      const leg = new THREE.Mesh(
+        new THREE.CylinderGeometry(legTopR, legBotR, legH, 10),
+        tableMat
+      );
+      leg.position.set(sx * lxOff, legH / 2, sz * lzOff);
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      group.add(leg);
+    }
+    return finalize();
+  }
+
+  // 4b. Seating (Dining Chairs, Dining Benches, and Bar Stools)
   if (el.category === 'seating') {
+    if (el.type === 'dining_chair') {
+      const frameMat = resolveMat(bank.shelf, bank.specs.shelves);
+      const seatMat = el.material ? frameMat : bank.stoolSeat;
+      const seatTopY = Math.min(h * 0.62, 18 * IN_TO_FT);
+      const seatThick = 0.11;
+      const seatW = w * 0.92;
+      const seatD = d * 0.86;
+
+      // Seat cushion / contoured wood seat
+      const seat = makeBox(seatW, seatThick, seatD, seatMat, bank.edgeLine, addEdges);
+      seat.position.set(0, seatTopY - seatThick / 2, d * 0.04);
+      group.add(seat);
+
+      // 4 tapered hardwood legs
+      const legH = Math.max(0.25, seatTopY - seatThick);
+      const legX = seatW * 0.41;
+      const legZFront = d * 0.04 + seatD * 0.39;
+      const legZBack = d * 0.04 - seatD * 0.41;
+      for (const [sx, lz, tiltZ] of [
+        [-1, legZFront, -0.04],
+        [1, legZFront, -0.04],
+        [-1, legZBack, 0.05],
+        [1, legZBack, 0.05],
+      ] as const) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.036, legH, 8), frameMat);
+        leg.position.set(sx * legX, legH / 2, lz);
+        leg.rotation.x = tiltZ;
+        leg.castShadow = true;
+        leg.receiveShadow = true;
+        group.add(leg);
+      }
+
+      // Backrest stiles rising from seat to total chair height along -Z (back edge)
+      const backH = Math.max(0.4, h - seatTopY);
+      const backZ = legZBack - 0.05;
+      for (const sx of [-1, 1]) {
+        const stile = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, backH, 8), frameMat);
+        stile.position.set(sx * legX, seatTopY + backH / 2, backZ);
+        stile.rotation.x = -0.08;
+        stile.castShadow = true;
+        group.add(stile);
+      }
+
+      // Curved/slatted upper backrest panel
+      const backPanelH = backH * 0.46;
+      const backPanel = makeBox(seatW * 0.94, backPanelH, 0.075, frameMat, bank.edgeLine, addEdges);
+      backPanel.position.set(0, h - backPanelH / 2 - 0.04, backZ - 0.04);
+      backPanel.rotation.x = -0.08;
+      group.add(backPanel);
+
+      // Mid back rail
+      const midRail = makeBox(seatW * 0.88, 0.08, 0.06, frameMat, bank.edgeLine, false, false);
+      midRail.position.set(0, seatTopY + backH * 0.28, backZ - 0.01);
+      group.add(midRail);
+      return finalize();
+    }
+
+    if (el.type === 'dining_bench') {
+      const benchMat = resolveMat(bank.shelf, bank.specs.shelves);
+      const plankT = 0.13;
+      const plank = makeBox(w, plankT, d, benchMat, bank.edgeLine, addEdges);
+      plank.position.set(0, h - plankT / 2, 0);
+      group.add(plank);
+
+      // Underside stretcher beam
+      const beam = makeBox(Math.max(0.2, w - 0.4), 0.12, 0.09, benchMat, bank.edgeLine, addEdges, false);
+      beam.position.set(0, h - plankT - 0.06, 0);
+      group.add(beam);
+
+      // 4 slightly splayed solid wood legs
+      const legH = Math.max(0.3, h - plankT);
+      const lx = Math.max(0.15, w / 2 - 0.32);
+      const lz = Math.max(0.12, d / 2 - 0.2);
+      for (const [sx, sz] of [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, legH, 8), benchMat);
+        leg.position.set(sx * lx, legH / 2, sz * lz);
+        leg.rotation.z = sx * 0.06;
+        leg.rotation.x = -sz * 0.05;
+        leg.castShadow = true;
+        leg.receiveShadow = true;
+        group.add(leg);
+      }
+      return finalize();
+    }
+
     const seatH = Math.max(1.5, h);
     const r = Math.min(w, d) * 0.44;
     const seat = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.94, 0.14, 20), bank.stoolSeat);

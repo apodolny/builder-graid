@@ -62,6 +62,7 @@ export const ElementCategorySchema = z.enum([
   'island',
   'countertop',
   'shelf',
+  'furniture',
   'appliance',
   'fixture',
   'seating',
@@ -95,6 +96,10 @@ export const ElementTypeSchema = z.enum([
   'wine_cooler',
   'sink',
   'bar_stool',
+  'dining_table',
+  'round_table',
+  'dining_chair',
+  'dining_bench',
 ]);
 export type ElementType = z.infer<typeof ElementTypeSchema>;
 

@@ -297,8 +297,108 @@ const SingleElevationSvg: React.FC<{
           );
         }
 
-        // Crisp architectural counter stool silhouette on seating-side elevations
+        // Crisp architectural silhouettes for seating (bar stools, dining chairs, dining benches)
         if (el.category === 'seating') {
+          if (el.type === 'dining_chair') {
+            const seatH = 1.8;
+            const seatTopY = ry + Math.max(8, rh - 18);
+            const legInset = Math.min(2.5, rw * 0.16);
+            return (
+              <g
+                key={el.id}
+                onClick={(e) => {
+                  if (pinMode) return;
+                  e.stopPropagation();
+                  onSelect({ kind: 'element', id: el.id });
+                }}
+                className="cursor-pointer"
+              >
+                {/* Backrest */}
+                <rect
+                  x={rx + legInset}
+                  y={ry}
+                  width={Math.max(4, rw - legInset * 2)}
+                  height={Math.max(4, seatTopY - ry)}
+                  rx={1}
+                  fill="#f5efe6"
+                  stroke={isSelected ? '#d97706' : '#44403c'}
+                  strokeWidth={isSelected ? 1.1 : 0.7}
+                />
+                {/* Seat */}
+                <rect
+                  x={rx + 0.8}
+                  y={seatTopY}
+                  width={Math.max(4, rw - 1.6)}
+                  height={seatH}
+                  rx={0.8}
+                  fill="#faf5ee"
+                  stroke={isSelected ? '#d97706' : '#334155'}
+                  strokeWidth={isSelected ? 1.1 : 0.75}
+                />
+                {/* Legs */}
+                <line
+                  x1={rx + legInset}
+                  y1={seatTopY + seatH}
+                  x2={rx + legInset * 0.75}
+                  y2={ry + rh}
+                  stroke={isSelected ? '#d97706' : '#475569'}
+                  strokeWidth={0.95}
+                />
+                <line
+                  x1={rx + rw - legInset}
+                  y1={seatTopY + seatH}
+                  x2={rx + rw - legInset * 0.75}
+                  y2={ry + rh}
+                  stroke={isSelected ? '#d97706' : '#475569'}
+                  strokeWidth={0.95}
+                />
+              </g>
+            );
+          }
+
+          if (el.type === 'dining_bench') {
+            const plankH = 2.0;
+            const legInset = Math.min(4.5, rw * 0.12);
+            return (
+              <g
+                key={el.id}
+                onClick={(e) => {
+                  if (pinMode) return;
+                  e.stopPropagation();
+                  onSelect({ kind: 'element', id: el.id });
+                }}
+                className="cursor-pointer"
+              >
+                <rect
+                  x={rx}
+                  y={ry}
+                  width={rw}
+                  height={plankH}
+                  rx={0.6}
+                  fill="#e7d7bf"
+                  stroke={isSelected ? '#d97706' : '#44403c'}
+                  strokeWidth={isSelected ? 1.1 : 0.75}
+                />
+                <line
+                  x1={rx + legInset}
+                  y1={ry + plankH}
+                  x2={rx + legInset - 1}
+                  y2={ry + rh}
+                  stroke={isSelected ? '#d97706' : '#44403c'}
+                  strokeWidth={1.1}
+                />
+                <line
+                  x1={rx + rw - legInset}
+                  y1={ry + plankH}
+                  x2={rx + rw - legInset + 1}
+                  y2={ry + rh}
+                  stroke={isSelected ? '#d97706' : '#44403c'}
+                  strokeWidth={1.1}
+                />
+              </g>
+            );
+          }
+
           const seatY = ry;
           const seatH = 2.4;
           const footY = ry + rh - 7;
@@ -349,6 +449,90 @@ const SingleElevationSvg: React.FC<{
                 stroke={isSelected ? '#d97706' : '#334155'}
                 strokeWidth={isSelected ? 1.1 : 0.75}
               />
+            </g>
+          );
+        }
+
+        // Dining Tables (Rectangular 4-leg or Round Pedestal silhouette)
+        if (el.category === 'furniture') {
+          const topH = 1.8;
+          const apronH = 2.6;
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              {/* Tabletop slab */}
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={topH}
+                rx={0.5}
+                fill="#e7d7bf"
+                stroke={isSelected ? '#d97706' : '#44403c'}
+                strokeWidth={isSelected ? 1.15 : 0.8}
+              />
+              {el.type === 'round_table' ? (
+                <>
+                  {/* Central pedestal column & plinth */}
+                  <rect
+                    x={rx + rw / 2 - Math.min(3.5, rw * 0.1)}
+                    y={ry + topH}
+                    width={Math.min(7, rw * 0.2)}
+                    height={Math.max(4, rh - topH - 2)}
+                    fill="#dfd0ba"
+                    stroke={isSelected ? '#d97706' : '#57534e'}
+                    strokeWidth={0.7}
+                  />
+                  <rect
+                    x={rx + rw / 2 - Math.min(10, rw * 0.28)}
+                    y={ry + rh - 2}
+                    width={Math.min(20, rw * 0.56)}
+                    height={2}
+                    fill="#d6c5ad"
+                    stroke={isSelected ? '#d97706' : '#44403c'}
+                    strokeWidth={0.7}
+                  />
+                </>
+              ) : (
+                <>
+                  {/* Apron rail */}
+                  <rect
+                    x={rx + 3.5}
+                    y={ry + topH}
+                    width={Math.max(4, rw - 7)}
+                    height={apronH}
+                    fill="#f5efe6"
+                    stroke={isSelected ? '#d97706' : '#57534e'}
+                    strokeWidth={0.55}
+                  />
+                  {/* Left & right tapered legs */}
+                  <rect
+                    x={rx + 3}
+                    y={ry + topH}
+                    width={2.2}
+                    height={Math.max(4, rh - topH)}
+                    fill="#dfd0ba"
+                    stroke={isSelected ? '#d97706' : '#44403c'}
+                    strokeWidth={0.65}
+                  />
+                  <rect
+                    x={rx + rw - 5.2}
+                    y={ry + topH}
+                    width={2.2}
+                    height={Math.max(4, rh - topH)}
+                    fill="#dfd0ba"
+                    stroke={isSelected ? '#d97706' : '#44403c'}
+                    strokeWidth={0.65}
+                  />
+                </>
+              )}
             </g>
           );
         }

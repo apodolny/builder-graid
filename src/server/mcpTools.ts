@@ -47,6 +47,7 @@ import {
 } from '../shared/svgExport.js';
 import {
   autoGenerateMep,
+  buildDiningSetElements,
   createStandardWalls,
   generateKitchenOption,
   makeId,
@@ -576,9 +577,9 @@ export function createBuilderGraidMcpServer(
 
   register(
     'get_catalog',
-    'Return the complete catalog of standard kitchen cabinets, islands, appliances, fixtures, seating, and MEP items.',
+    'Return the complete catalog of standard kitchen cabinets, islands, appliances, fixtures, dining tables/chairs/benches, bar stools, and MEP items.',
     {
-      category: z.string().optional().describe('Optional filter by category (e.g. "base_cabinet", "appliance", "mep")'),
+      category: z.string().optional().describe('Optional filter by category (e.g. "base_cabinet", "appliance", "furniture", "seating", "mep")'),
     },
     ({ category }) => {
       if (category === 'mep') {
@@ -593,11 +594,11 @@ export function createBuilderGraidMcpServer(
 
   register(
     'add_element',
-    'Add a kitchen cabinet, appliance, island, sink, or stool to a design option. Supply catalogKey (e.g. "base_36", "range_36", "island_84x39", "microwave_drawer_24") and position (x, y).',
+    'Add a kitchen cabinet, appliance, island, sink, stool, dining table, dining chair, or dining bench to a design option. Supply catalogKey (e.g. "base_36", "range_36", "island_84x39", "dining_table_60x36", "round_table_48", "dining_chair", "dining_bench_60") and position (x, y).',
     {
       projectId: z.string().optional(),
       optionId: z.string().optional(),
-      catalogKey: z.string().optional().describe('Catalog key or code, e.g. "base_36", "B36", "range_36", "sink_33", "island_84x39"'),
+      catalogKey: z.string().optional().describe('Catalog key or code, e.g. "base_36", "B36", "range_36", "sink_33", "island_84x39", "dining_table_60x36", "round_table_48", "dining_chair"'),
       code: z.string().optional(),
       name: z.string().optional(),
       category: ElementCategorySchema.optional(),
@@ -771,6 +772,66 @@ export function createBuilderGraidMcpServer(
       opt.updatedAt = new Date().toISOString();
       store.saveProject(project, 'mcp', `MCP: Added blank panel ${el.code} to ${opt.name}`);
       return jsonResult({ added: el, optionId: opt.id });
+    }
+  );
+
+  register(
+    'add_dining_set',
+    'Add a complete dining table (rectangular or round) with automatically arranged inward-facing dining chairs (and an optional dining bench along one long side) in a single atomic step.',
+    {
+      projectId: z.string().optional(),
+      optionId: z.string().optional(),
+      shape: z.enum(['rectangular', 'round']).default('rectangular'),
+      x: DimValueSchema.describe('Top-left X coordinate of the dining table footprint'),
+      y: DimValueSchema.describe('Top-left Y coordinate of the dining table footprint'),
+      width: DimValueSchema.optional().describe('Table width (or diameter for round tables). Defaults to 60" (4 seats), 78" (6+ seats), or 48" (round)'),
+      depth: DimValueSchema.optional().describe('Table depth (defaults to 36"/38" for rectangular or matches width for round)'),
+      height: DimValueSchema.optional().describe('Table height (default 30")'),
+      rotation: RotationSchema.default(0).describe('Table orientation (0 or 180 = horizontal; 90 or 270 = vertical)'),
+      chairCount: z.number().int().min(0).max(8).default(4).describe('Number of dining chairs to arrange around the table (0–8)'),
+      includeBench: z.boolean().default(false).describe('If true (rectangular tables only), places a dining bench along one long side and chairs on the remaining sides'),
+      code: z.string().optional(),
+      name: z.string().optional(),
+      tableMaterial: MaterialSpecSchema.optional().describe('Optional 3D wood/finish override for the table (and bench)'),
+      chairMaterial: MaterialSpecSchema.optional().describe('Optional 3D wood/finish override for the dining chairs'),
+      notes: z.string().optional(),
+    },
+    (args) => {
+      const project = args.projectId ? store.getProject(args.projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${args.projectId}" not found.`);
+      const opt = getOptionOrThrow(project, args.optionId);
+      const u = project.meta.units;
+
+      const built = buildDiningSetElements({
+        shape: args.shape,
+        x: resolveDim(args.x, u) ?? 0,
+        y: resolveDim(args.y, u) ?? 0,
+        width: resolveDim(args.width, u),
+        depth: resolveDim(args.depth, u),
+        height: resolveDim(args.height, u),
+        rotation: args.rotation,
+        chairCount: args.chairCount,
+        includeBench: args.includeBench,
+        code: args.code,
+        name: args.name,
+        tableMaterial: args.tableMaterial,
+        chairMaterial: args.chairMaterial,
+        notes: args.notes,
+      });
+
+      opt.elements.push(...built.elements);
+      opt.updatedAt = new Date().toISOString();
+      store.saveProject(
+        project,
+        'mcp',
+        `MCP: Added dining set (${built.table.name} + ${built.seating.length} seats) to ${opt.name}`
+      );
+      return jsonResult({
+        optionId: opt.id,
+        table: built.table,
+        seating: built.seating,
+        addedCount: built.elements.length,
+      });
     }
   );
 

@@ -516,9 +516,15 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               );
             })}
 
-          {/* Base Cabinets, Tall Cabinets, Islands, Appliances, Fixtures, Seating */}
+          {/* Base Cabinets, Tall Cabinets, Islands, Appliances, Fixtures, Seating & Dining Furniture */}
           {layers.baseCabinets &&
-            option.elements.map((el) => {
+            [...option.elements]
+              .sort((a, b) => {
+                const rank = (c: KitchenElement['category']) =>
+                  c === 'seating' ? 0 : c === 'furniture' ? 2 : 1;
+                return rank(a.category) - rank(b.category);
+              })
+              .map((el) => {
               if (
                 el.category === 'upper_cabinet' ||
                 el.category === 'shelf' ||
@@ -539,7 +545,92 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               else if (el.category === 'fixture') fill = '#e0f2fe';
               else if (el.category === 'corner_cabinet') fill = '#f8fafc';
 
+              // Dining Chairs, Benches & Bar Stools
               if (el.category === 'seating') {
+                if (el.type === 'dining_chair') {
+                  const backThick = 3.2;
+                  // Backrest sits on the back edge (opposite frontDir)
+                  const backRect =
+                    el.rotation === 0
+                      ? { x: fp.x + 1, y: fp.y, w: fp.w - 2, h: backThick }
+                      : el.rotation === 90
+                        ? { x: fp.x + fp.w - backThick, y: fp.y + 1, w: backThick, h: fp.h - 2 }
+                        : el.rotation === 180
+                          ? { x: fp.x + 1, y: fp.y + fp.h - backThick, w: fp.w - 2, h: backThick }
+                          : { x: fp.x, y: fp.y + 1, w: backThick, h: fp.h - 2 };
+                  return (
+                    <g
+                      key={el.id}
+                      onPointerDown={(e) => startElementDrag(e, el)}
+                      className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                    >
+                      <rect
+                        x={fp.x}
+                        y={fp.y}
+                        width={fp.w}
+                        height={fp.h}
+                        rx={2.5}
+                        fill="#faf5ee"
+                        stroke={isSelected ? '#d97706' : '#57534e'}
+                        strokeWidth={isSelected ? 1.1 : 0.6}
+                      />
+                      <rect
+                        x={backRect.x}
+                        y={backRect.y}
+                        width={Math.max(2, backRect.w)}
+                        height={Math.max(2, backRect.h)}
+                        rx={1.2}
+                        fill={isSelected ? '#f59e0b' : '#a89680'}
+                        stroke={isSelected ? '#b45309' : '#57534e'}
+                        strokeWidth={0.45}
+                      />
+                    </g>
+                  );
+                }
+
+                if (el.type === 'dining_bench') {
+                  const horiz = fp.w >= fp.h;
+                  return (
+                    <g
+                      key={el.id}
+                      onPointerDown={(e) => startElementDrag(e, el)}
+                      className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                    >
+                      <rect
+                        x={fp.x}
+                        y={fp.y}
+                        width={fp.w}
+                        height={fp.h}
+                        rx={2}
+                        fill="#f5efe6"
+                        stroke={isSelected ? '#d97706' : '#57534e'}
+                        strokeWidth={isSelected ? 1.1 : 0.65}
+                      />
+                      <line
+                        x1={horiz ? fp.x + 2 : fp.cx}
+                        y1={horiz ? fp.cy : fp.y + 2}
+                        x2={horiz ? fp.x + fp.w - 2 : fp.cx}
+                        y2={horiz ? fp.cy : fp.y + fp.h - 2}
+                        stroke="#a89680"
+                        strokeWidth={0.4}
+                        strokeDasharray="3 2"
+                      />
+                      <text
+                        x={fp.cx}
+                        y={fp.cy + 1.3}
+                        textAnchor="middle"
+                        fontSize={3.6}
+                        fontFamily="ui-monospace, monospace"
+                        fontWeight={700}
+                        fill={isSelected ? '#b45309' : '#44403c'}
+                        pointerEvents="none"
+                      >
+                        {el.code}
+                      </text>
+                    </g>
+                  );
+                }
+
                 return (
                   <g
                     key={el.id}
@@ -562,6 +653,99 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
                       stroke="#94a3b8"
                       strokeWidth={0.35}
                     />
+                  </g>
+                );
+              }
+
+              // Dining Tables (Rectangular & Round)
+              if (el.category === 'furniture') {
+                if (el.type === 'round_table') {
+                  const r = Math.min(fp.w, fp.h) / 2;
+                  return (
+                    <g
+                      key={el.id}
+                      onPointerDown={(e) => startElementDrag(e, el)}
+                      className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                    >
+                      <circle
+                        cx={fp.cx}
+                        cy={fp.cy}
+                        r={r}
+                        fill="#f5efe6"
+                        stroke={isSelected ? '#d97706' : '#44403c'}
+                        strokeWidth={isSelected ? 1.3 : 0.8}
+                      />
+                      <circle
+                        cx={fp.cx}
+                        cy={fp.cy}
+                        r={Math.max(4, r - 2.2)}
+                        fill="none"
+                        stroke="#c7b8a3"
+                        strokeWidth={0.4}
+                      />
+                      <circle
+                        cx={fp.cx}
+                        cy={fp.cy}
+                        r={Math.max(2, r * 0.24)}
+                        fill="none"
+                        stroke="#a89680"
+                        strokeWidth={0.35}
+                        strokeDasharray="1.8 1.4"
+                      />
+                      <text
+                        x={fp.cx}
+                        y={fp.cy + 1.5}
+                        textAnchor="middle"
+                        fontSize={4.8}
+                        fontFamily="ui-monospace, monospace"
+                        fontWeight={700}
+                        fill={isSelected ? '#b45309' : '#292524'}
+                        pointerEvents="none"
+                      >
+                        {el.code}
+                      </text>
+                    </g>
+                  );
+                }
+
+                return (
+                  <g
+                    key={el.id}
+                    onPointerDown={(e) => startElementDrag(e, el)}
+                    className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  >
+                    <rect
+                      x={fp.x}
+                      y={fp.y}
+                      width={fp.w}
+                      height={fp.h}
+                      rx={2.5}
+                      fill="#f5efe6"
+                      stroke={isSelected ? '#d97706' : '#44403c'}
+                      strokeWidth={isSelected ? 1.3 : 0.8}
+                    />
+                    <rect
+                      x={fp.x + 2.2}
+                      y={fp.y + 2.2}
+                      width={Math.max(4, fp.w - 4.4)}
+                      height={Math.max(4, fp.h - 4.4)}
+                      rx={1.5}
+                      fill="none"
+                      stroke="#c7b8a3"
+                      strokeWidth={0.4}
+                    />
+                    <text
+                      x={fp.cx}
+                      y={fp.cy + 1.5}
+                      textAnchor="middle"
+                      fontSize={4.8}
+                      fontFamily="ui-monospace, monospace"
+                      fontWeight={700}
+                      fill={isSelected ? '#b45309' : '#292524'}
+                      pointerEvents="none"
+                    >
+                      {el.code}
+                    </text>
                   </g>
                 );
               }

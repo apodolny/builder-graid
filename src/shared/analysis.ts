@@ -298,6 +298,7 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
       e.elevation < 30 &&
       e.category !== 'fixture' &&
       e.category !== 'seating' &&
+      e.category !== 'furniture' &&
       e.category !== 'upper_cabinet'
   );
 
@@ -514,8 +515,13 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     elementIds: [],
   });
 
-  // 6. Island Seating Overhang Check (if stools exist)
-  const stools = elements.filter((e) => e.category === 'seating');
+  // 6. Island Seating Overhang Check (if counter bar stools exist)
+  const stools = elements.filter((e) => e.type === 'bar_stool');
+  const totalSeats = elements.reduce((acc, e) => {
+    if (e.type === 'bar_stool' || e.type === 'dining_chair') return acc + 1;
+    if (e.type === 'dining_bench') return acc + Math.max(2, Math.floor(e.width / 24));
+    return acc;
+  }, 0);
   if (stools.length > 0 && islands.length > 0) {
     const maxOverhang = Math.max(
       ...islands.map((i) => Math.max(i.overhang?.back ?? 0, i.overhang?.front ?? 0))
@@ -610,7 +616,11 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     } else if (el.category === 'appliance') {
       applianceCount++;
       appliancesCost += unitCost;
-    } else if (el.category === 'fixture' || el.category === 'seating') {
+    } else if (
+      el.category === 'fixture' ||
+      el.category === 'seating' ||
+      el.category === 'furniture'
+    ) {
       fixturesCost += unitCost;
     }
   }
@@ -670,7 +680,7 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
       upperLinearIn,
       tallLinearIn,
       storageVolumeCuIn,
-      seatingCount: stools.length,
+      seatingCount: totalSeats,
       applianceCount,
       cabinetCount,
       mepCount: option.mep.length,

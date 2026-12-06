@@ -538,6 +538,75 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
     );
     expect(exportRes.exported).toBe(true);
     expect(fs.existsSync(exportRes.path)).toBe(true);
+
+    // 7. Add dining table + chairs & bench via MCP add_dining_set and verify analysis
+    const diningOptRes = parseText(
+      await registry.callTool('create_option', {
+        projectId: starterId,
+        name: 'Option E — Dining Area',
+        layoutStyle: 'empty',
+        setActive: false,
+      })
+    );
+    const rectSet = parseText(
+      await registry.callTool('add_dining_set', {
+        projectId: starterId,
+        optionId: diningOptRes.optionId,
+        shape: 'rectangular',
+        x: '24"',
+        y: '36"',
+        width: '78"',
+        depth: '38"',
+        chairCount: 6,
+      })
+    );
+    expect(rectSet.table.type).toBe('dining_table');
+    expect(rectSet.seating).toHaveLength(6);
+    expect(rectSet.addedCount).toBe(7);
+
+    const benchSet = parseText(
+      await registry.callTool('add_dining_set', {
+        projectId: starterId,
+        optionId: diningOptRes.optionId,
+        shape: 'rectangular',
+        x: '24"',
+        y: '100"',
+        width: '60"',
+        depth: '36"',
+        chairCount: 3,
+        includeBench: true,
+      })
+    );
+    expect(benchSet.seating.some((s: { type: string }) => s.type === 'dining_bench')).toBe(true);
+    expect(benchSet.seating.filter((s: { type: string }) => s.type === 'dining_chair')).toHaveLength(3);
+
+    const roundSet = parseText(
+      await registry.callTool('add_dining_set', {
+        projectId: starterId,
+        optionId: diningOptRes.optionId,
+        shape: 'round',
+        x: '110"',
+        y: '40"',
+        width: '48"',
+        chairCount: 4,
+      })
+    );
+    expect(roundSet.table.type).toBe('round_table');
+    expect(roundSet.seating).toHaveLength(4);
+
+    const diningAnalysis = parseText(
+      await registry.callTool('analyze_option', {
+        projectId: starterId,
+        optionId: diningOptRes.optionId,
+      })
+    );
+    // 6 chairs + 3 chairs + 1 48" bench (2 seats) + 4 chairs = 15 dining seats
+    expect(diningAnalysis.metrics.seatingCount).toBe(15);
+    const cadCheck = diningAnalysis.checks.find((c: { code: string }) => c.code === 'CAD-01');
+    expect(cadCheck?.status).toBe('pass');
+    expect(
+      diningAnalysis.checks.some((c: { code: string }) => c.code === 'NKBA-09')
+    ).toBe(false);
   });
 
   it('serves REST API and Streamable HTTP MCP (/mcp) cleanly on localhost', async () => {
@@ -588,6 +657,7 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       expect(rawBody).toContain('list_projects');
       expect(rawBody).toContain('compare_options');
       expect(rawBody).toContain('auto_generate_mep');
+      expect(rawBody).toContain('add_dining_set');
       expect(rawBody).toContain('set_ui_view');
     } finally {
       await srv.close();

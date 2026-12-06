@@ -125,12 +125,30 @@ function renderFloorPlanGroup(
     else if (el.category === 'tall_cabinet') fill = '#e2e8f0';
     else if (el.category === 'appliance') fill = '#dbeafe';
     else if (el.category === 'fixture') fill = '#e0f2fe';
+    else if (el.category === 'furniture') fill = '#f5efe6';
     else if (el.category === 'seating') fill = '#f8fafc';
 
-    if (el.category === 'seating') {
+    if (el.type === 'round_table') {
+      const r = (Math.min(fp.w, fp.h) / 2) * scale;
       parts.push(
-        `<circle cx="${fp.cx * scale}" cy="${fp.cy * scale}" r="${(Math.min(fp.w, fp.h) / 2) * scale}" fill="${fill}" stroke="#475569" stroke-width="1" />`
+        `<circle cx="${fp.cx * scale}" cy="${fp.cy * scale}" r="${r}" fill="${fill}" stroke="#574330" stroke-width="1.3" />`
       );
+      parts.push(
+        `<text x="${fp.cx * scale}" y="${fp.cy * scale + 3}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="8.5" font-weight="600" fill="#0f172a">${esc(el.code)}</text>`
+      );
+      continue;
+    }
+
+    if (el.category === 'seating') {
+      if (el.type === 'bar_stool') {
+        parts.push(
+          `<circle cx="${fp.cx * scale}" cy="${fp.cy * scale}" r="${(Math.min(fp.w, fp.h) / 2) * scale}" fill="${fill}" stroke="#475569" stroke-width="1" />`
+        );
+      } else {
+        parts.push(
+          `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="3" fill="${fill}" stroke="#475569" stroke-width="1" />`
+        );
+      }
       continue;
     }
 

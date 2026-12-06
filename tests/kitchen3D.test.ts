@@ -66,4 +66,104 @@ describe('3D countertop-only spans', () => {
       scene.dispose();
     }
   });
+
+  it('renders rectangular dining table, round pedestal table, dining chair, and bench in 3D with table obstacles', () => {
+    const project = createStarterProject();
+    const option = project.options[0];
+    option.elements = [
+      KitchenElementSchema.parse({
+        id: 'rect-table',
+        code: 'DT60',
+        name: '60" Dining Table',
+        category: 'furniture',
+        type: 'dining_table',
+        x: 36,
+        y: 60,
+        width: 60,
+        depth: 36,
+        height: 30,
+        elevation: 0,
+        rotation: 0,
+        doors: 0,
+        drawers: 0,
+        countertop: false,
+      }),
+      KitchenElementSchema.parse({
+        id: 'round-table',
+        code: 'RT48',
+        name: '48" Round Table',
+        category: 'furniture',
+        type: 'round_table',
+        x: 112,
+        y: 60,
+        width: 48,
+        depth: 48,
+        height: 30,
+        elevation: 0,
+        rotation: 0,
+        doors: 0,
+        drawers: 0,
+        countertop: false,
+      }),
+      KitchenElementSchema.parse({
+        id: 'chair-1',
+        code: 'CHR1',
+        name: 'Dining Chair',
+        category: 'seating',
+        type: 'dining_chair',
+        x: 42,
+        y: 46,
+        width: 19,
+        depth: 20,
+        height: 32,
+        elevation: 0,
+        rotation: 0,
+        doors: 0,
+        drawers: 0,
+        countertop: false,
+      }),
+      KitchenElementSchema.parse({
+        id: 'bench-1',
+        code: 'BCH60',
+        name: '60" Dining Bench',
+        category: 'seating',
+        type: 'dining_bench',
+        x: 36,
+        y: 92,
+        width: 60,
+        depth: 16,
+        height: 18,
+        elevation: 0,
+        rotation: 180,
+        doors: 0,
+        drawers: 0,
+        countertop: false,
+      }),
+    ];
+
+    const scene = buildKitchenScene(project, option, 'realistic', 'daylight');
+    try {
+      const rectObj = scene.root.children.find((c) => c.userData.elementId === 'rect-table')!;
+      const roundObj = scene.root.children.find((c) => c.userData.elementId === 'round-table')!;
+      const chairObj = scene.root.children.find((c) => c.userData.elementId === 'chair-1')!;
+      const benchObj = scene.root.children.find((c) => c.userData.elementId === 'bench-1')!;
+
+      expect(rectObj.children.filter((c) => c instanceof THREE.Mesh).length).toBeGreaterThanOrEqual(5);
+      expect(roundObj.children.filter((c) => c instanceof THREE.Mesh).length).toBeGreaterThanOrEqual(4);
+      expect(chairObj.children.filter((c) => c instanceof THREE.Mesh).length).toBeGreaterThanOrEqual(7);
+      expect(benchObj.children.filter((c) => c instanceof THREE.Mesh).length).toBeGreaterThanOrEqual(6);
+
+      const rectBounds = new THREE.Box3().setFromObject(rectObj);
+      expect(rectBounds.min.y / IN_TO_FT).toBeCloseTo(0, 1);
+      expect(rectBounds.max.y / IN_TO_FT).toBeCloseTo(30, 1);
+
+      const chairBounds = new THREE.Box3().setFromObject(chairObj);
+      expect(chairBounds.max.y / IN_TO_FT).toBeCloseTo(32, 0);
+
+      // Tables should block first-person walking, while chairs & benches do not
+      expect(scene.obstacles).toHaveLength(2);
+    } finally {
+      scene.dispose();
+    }
+  });
 });

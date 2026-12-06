@@ -16,7 +16,7 @@ import {
   type Rotation,
   type UnitSystem,
 } from '@shared/schema';
-import { createStandardWalls, makeId } from '@shared/templates';
+import { buildDiningSetElements, createStandardWalls, makeId } from '@shared/templates';
 import { parseDimension } from '@shared/units';
 import {
   apiAutoGenerateMep,
@@ -304,6 +304,24 @@ export const App: React.FC = () => {
     showToast(`Added ${el.name}`);
   };
 
+  const handleAddDiningSet = (preset: 'rect_4' | 'rect_6' | 'round_4') => {
+    const isRound = preset === 'round_4';
+    const w = isRound ? 48 : preset === 'rect_6' ? 78 : 60;
+    const d = isRound ? 48 : preset === 'rect_6' ? 38 : 36;
+    const chairCount = preset === 'rect_6' ? 6 : 4;
+    const set = buildDiningSetElements({
+      shape: isRound ? 'round' : 'rectangular',
+      x: Math.round(project.room.width / 2 - w / 2),
+      y: Math.round(project.room.depth / 2 - d / 2),
+      width: w,
+      depth: d,
+      chairCount,
+    });
+    mutateActiveOption((o) => ({ ...o, elements: [...o.elements, ...set.elements] }));
+    setSelection({ kind: 'element', id: set.table.id });
+    showToast(`Added ${set.table.name} + ${set.seating.length} chairs`);
+  };
+
   const handleAddMep = (item: MepCatalogItem) => {
     const m: MepItem = {
       id: makeId('mep'),
@@ -485,6 +503,7 @@ export const App: React.FC = () => {
           <LibrarySidebar
             units={project.meta.units}
             onAddElement={handleAddElement}
+            onAddDiningSet={handleAddDiningSet}
             onAddMep={handleAddMep}
             onAddOpening={handleAddOpening}
             onAutoGenerateMep={async () => {
