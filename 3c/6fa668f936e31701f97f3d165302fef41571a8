@@ -1,0 +1,18 @@
+src/client/components/Kitchen3DView.tsx
+  h_055fcae68c5c72 1,5,11,14,28-38,50,62-67,74-78,85-118,133-137,232-241,244,250,252,265-305,373,383-396,494-495,521-529,585,633,794,797-890,893,905
+src/client/three/walkthroughCamera.ts
+  h_055fcae68c5c72 1-170
+tests/kitchen3D.test.ts
+  h_055fcae68c5c72 4-10,12,177-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3c6fa668f936e31701f97f3d165302fef41571a8",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
