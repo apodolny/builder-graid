@@ -1,0 +1,42 @@
+.github/workflows/pages.yml
+  h_055fcae68c5c72 1-48
+README.md
+  h_055fcae68c5c72 61-64
+package.json
+  h_055fcae68c5c72 11
+src/client/App.tsx
+  h_055fcae68c5c72 42,64,479,873-881
+src/client/Root.tsx
+  h_055fcae68c5c72 1-228
+src/client/components/ShareModal.tsx
+  h_055fcae68c5c72 1-410
+src/client/components/SharedViewer.tsx
+  h_055fcae68c5c72 1-415
+src/client/components/TopBar.tsx
+  h_055fcae68c5c72 15,45,68,228-236
+src/client/main.tsx
+  h_055fcae68c5c72 3,8
+src/server/index.ts
+  h_055fcae68c5c72 27,273-328
+src/server/mcpTools.ts
+  h_055fcae68c5c72 56,1469-1524
+src/server/shareExport.ts
+  h_055fcae68c5c72 1-196
+src/shared/shareCodec.ts
+  h_055fcae68c5c72 1-141
+tests/builderGraid.test.ts
+  h_055fcae68c5c72 25,27-32,259-301,564-571
+vite.config.ts
+  h_055fcae68c5c72 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5e0a14ef056b8a67f4f717b2656d73e4b3c363eb",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
