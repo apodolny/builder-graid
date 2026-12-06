@@ -1,0 +1,40 @@
+src/client/App.tsx
+  h_055fcae68c5c72 19,307-324,506
+src/client/components/ElevationCanvas.tsx
+  h_055fcae68c5c72 300,302-401,456-539
+src/client/components/LibrarySidebar.tsx
+  h_055fcae68c5c72 3,19,25,30,45,54,58-66,78,86,166-235
+src/client/components/PlanCanvas.tsx
+  h_055fcae68c5c72 519,521-527,548,550-633,660-752
+src/client/three/buildKitchenScene.ts
+  h_055fcae68c5c72 1384-1478,1480-1569
+src/server/mcpTools.ts
+  h_055fcae68c5c72 50,580,582,597,601,778-837
+src/shared/analysis.ts
+  h_055fcae68c5c72 301,518-524,619-623,683
+src/shared/catalog.ts
+  h_055fcae68c5c72 719-803
+src/shared/geometry.ts
+  h_055fcae68c5c72 275-281
+src/shared/schema.ts
+  h_055fcae68c5c72 65,99-102
+src/shared/svgExport.ts
+  h_055fcae68c5c72 128,131-135,137,142-154
+src/shared/templates.ts
+  h_055fcae68c5c72 6,761-1007
+tests/builderGraid.test.ts
+  h_055fcae68c5c72 541-609,660
+tests/kitchen3D.test.ts
+  h_055fcae68c5c72 69-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9e012b0ad0a049708a2350e97deae1970ab6be32",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
