@@ -12,6 +12,7 @@ import {
   Plus,
   Redo2,
   Ruler,
+  Share2,
   Table2,
   Undo2,
   Upload,
@@ -41,6 +42,7 @@ interface TopBarProps {
   onToggleReview: () => void;
   wsConnected: boolean;
   onOpenMcpHelp: () => void;
+  onOpenShare: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -63,6 +65,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleReview,
   wsConnected,
   onOpenMcpHelp,
+  onOpenShare,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -220,6 +223,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {openPinCount}
               </span>
             )}
+          </button>
+
+          <button
+            onClick={onOpenShare}
+            title="Share interactive Floor Plan, Elevations & 3D Walkthrough"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/50 text-amber-300 transition"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Share</span>
           </button>
 
           <button

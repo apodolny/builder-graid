@@ -39,6 +39,7 @@ import { LibrarySidebar } from './components/LibrarySidebar';
 import { PlanCanvas, type SelectionTarget } from './components/PlanCanvas';
 import { ReviewDrawer } from './components/ReviewDrawer';
 import { SchedulesView } from './components/SchedulesView';
+import { ShareModal } from './components/ShareModal';
 import { TopBar, type WorkspaceTab } from './components/TopBar';
 
 export const App: React.FC = () => {
@@ -60,6 +61,7 @@ export const App: React.FC = () => {
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // New project form state
@@ -474,6 +476,7 @@ export const App: React.FC = () => {
         onToggleReview={() => setReviewOpen((o) => !o)}
         wsConnected={wsConnected}
         onOpenMcpHelp={() => setMcpModalOpen(true)}
+        onOpenShare={() => setShareModalOpen(true)}
       />
 
       {/* Main Studio Body */}
@@ -865,6 +868,15 @@ export const App: React.FC = () => {
             </div>
           </form>
         </div>
+      )}
+
+      {/* Share & Publish Modal */}
+      {shareModalOpen && (
+        <ShareModal
+          project={project}
+          onClose={() => setShareModalOpen(false)}
+          onToast={showToast}
+        />
       )}
 
       {/* MCP Connection Info Modal */}

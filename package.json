@@ -8,6 +8,7 @@
     "dev:server": "tsx watch src/server/index.ts",
     "dev:web": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
+    "build:pages": "VITE_BASE=./ vite build",
     "start": "node dist/server/server/index.js",
     "mcp": "tsx src/server/mcpStdio.ts",
     "mcp:prod": "node dist/server/server/mcpStdio.js",

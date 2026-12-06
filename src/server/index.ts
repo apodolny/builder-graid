@@ -24,6 +24,7 @@ import {
   type LayoutStyle,
 } from '../shared/templates.js';
 import { createBuilderGraidMcpServer } from './mcpTools.js';
+import { buildStandaloneShareHtml, publishProjectToGist } from './shareExport.js';
 import { ProjectStore, type ProjectUpdatedEvent } from './store.js';
 
 export interface ServerInstance {
@@ -267,6 +268,62 @@ export function createAppServer(options?: {
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Content-Disposition', `inline; filename="${project.id}-${sheet}.svg"`);
     res.send(svg);
+  });
+
+  app.get('/api/projects/:id/export/share-html', (req, res) => {
+    try {
+      const project = store.getProject(req.params.id);
+      if (!project) return res.status(404).json({ error: 'Project not found' });
+      const viewRaw = String(req.query.view ?? '3d');
+      const defaultView =
+        viewRaw === 'plan' || viewRaw === 'elevations' || viewRaw === '3d' ? viewRaw : '3d';
+      const optionsParam = typeof req.query.options === 'string' ? req.query.options : '';
+      const optionIds = optionsParam
+        ? optionsParam.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      const includeAnnotations = req.query.stripAnnotations !== '1';
+
+      const html = buildStandaloneShareHtml(project, {
+        optionIds,
+        defaultView,
+        includeAnnotations,
+      });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${project.id}-share.html"`
+      );
+      res.send(html);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/projects/:id/publish-gist', async (req, res) => {
+    try {
+      const project = store.getProject(req.params.id);
+      if (!project) return res.status(404).json({ error: 'Project not found' });
+      const {
+        optionIds,
+        defaultView = '3d',
+        includeAnnotations = false,
+        isPublic = false,
+        viewerBaseUrl,
+      } = req.body ?? {};
+      const result = await publishProjectToGist(project, {
+        optionIds: Array.isArray(optionIds) ? optionIds : undefined,
+        defaultView:
+          defaultView === 'plan' || defaultView === 'elevations' || defaultView === '3d'
+            ? defaultView
+            : '3d',
+        includeAnnotations: Boolean(includeAnnotations),
+        isPublic: Boolean(isPublic),
+        viewerBaseUrl: typeof viewerBaseUrl === 'string' ? viewerBaseUrl : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   // Internal RPC endpoint used by stdio MCP bridge to route calls through the live server

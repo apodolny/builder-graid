@@ -22,7 +22,14 @@ import { createStarterProject } from '../src/shared/templates.js';
 import { formatArchDim, formatDimension, parseDimension } from '../src/shared/units.js';
 import { createAppServer } from '../src/server/index.js';
 import { createBuilderGraidMcpServer } from '../src/server/mcpTools.js';
+import { buildStandaloneShareHtml } from '../src/server/shareExport.js';
 import { ProjectStore } from '../src/server/store.js';
+import {
+  buildViewerShareUrl,
+  decodeProjectFromHash,
+  encodeProjectToHash,
+  prepareProjectForShare,
+} from '../src/shared/shareCodec.js';
 
 const tempDirs: string[] = [];
 
@@ -248,6 +255,49 @@ describe('Starter Project, Elevations, NKBA Analysis & Diffs', () => {
     expect(s2).toContain('A2.01');
     expect(s3).toContain('A3.01');
     expect(s4).toContain('A4.01');
+  });
+
+  it('encodes & decodes shareable #share= links and builds standalone single-file HTML', async () => {
+    const filtered = prepareProjectForShare(project, {
+      optionIds: [optA.id],
+      includeAnnotations: false,
+    });
+    expect(filtered.options).toHaveLength(1);
+    expect(filtered.options[0].annotations).toHaveLength(0);
+
+    const payload = await encodeProjectToHash(filtered);
+    const decoded = await decodeProjectFromHash(payload);
+    expect(decoded.id).toBe(project.id);
+    expect(decoded.options).toHaveLength(1);
+    expect(decoded.options[0].elements.length).toBe(optA.elements.length);
+
+    const url = buildViewerShareUrl('https://example.github.io/builder-graid/', {
+      gistId: 'abc123def4567890',
+      view: '3d',
+    });
+    expect(url).toBe('https://example.github.io/builder-graid/?gist=abc123def4567890&view=3d');
+
+    // Verify standalone HTML bundler inlines CSS, JS, and escaped project JSON safely
+    const mockDist = makeTempDir();
+    fs.mkdirSync(path.join(mockDist, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(mockDist, 'assets', 'app.css'), 'body{color:#fff}', 'utf-8');
+    fs.writeFileSync(path.join(mockDist, 'assets', 'app.js'), 'console.log("ok");', 'utf-8');
+    fs.writeFileSync(
+      path.join(mockDist, 'index.html'),
+      `<!doctype html><html><head><title>BG</title><link rel="stylesheet" href="/assets/app.css"><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`,
+      'utf-8'
+    );
+
+    const html = buildStandaloneShareHtml(filtered, {
+      clientDistDir: mockDist,
+      defaultView: '3d',
+    });
+    expect(html).toContain('window.__BUILDER_GRAID_SHARED_PROJECT__');
+    expect(html).toContain('window.__BUILDER_GRAID_SHARE_CONFIG__');
+    expect(html).toContain('<style>\nbody{color:#fff}\n</style>');
+    expect(html).toContain('<script type="module">\nconsole.log("ok");\n</script>');
+    expect(html).not.toContain('href="/assets/app.css"');
+    expect(html).not.toContain('src="/assets/app.js"');
   });
 });
 
@@ -510,6 +560,14 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       const svgRes = await fetch(`${baseUrl}/api/projects/maple-st-kitchen/export/svg?sheet=plan`);
       expect(svgRes.ok).toBe(true);
       expect(await svgRes.text()).toContain('A1.01');
+
+      const shareHtmlRes = await fetch(
+        `${baseUrl}/api/projects/maple-st-kitchen/export/share-html?view=3d&stripAnnotations=1`
+      );
+      expect(shareHtmlRes.ok).toBe(true);
+      const shareHtml = await shareHtmlRes.text();
+      expect(shareHtml).toContain('window.__BUILDER_GRAID_SHARED_PROJECT__');
+      expect(shareHtml).toContain('Maple St. Kitchen Remodel');
 
       // Real MCP JSON-RPC tools/list over Streamable HTTP /mcp
       const mcpResp = await fetch(`${baseUrl}/mcp`, {

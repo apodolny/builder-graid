@@ -53,6 +53,7 @@ import {
   type LayoutStyle,
 } from '../shared/templates.js';
 import { formatArea, formatDimension, formatVolume, parseDimension } from '../shared/units.js';
+import { buildStandaloneShareHtml, publishProjectToGist } from './shareExport.js';
 import type { ProjectStore } from './store.js';
 
 type ToolResult = CallToolResult;
@@ -1462,6 +1463,62 @@ export function createBuilderGraidMcpServer(
       const outPath = path.join(exportDir, safeName.endsWith('.svg') ? safeName : `${safeName}.svg`);
       fs.writeFileSync(outPath, svg, 'utf-8');
       return jsonResult({ exported: true, path: outPath, bytes: Buffer.byteLength(svg, 'utf-8'), sheet });
+    }
+  );
+
+  register(
+    'export_share_html',
+    'Export a self-contained single-file interactive HTML viewer (Floor Plan, Interior Elevations & 3D Walkthrough) to the local exports/ directory, ready to host on GitHub Pages (as index.html) or open offline.',
+    {
+      projectId: z.string().optional(),
+      optionIds: z.array(z.string()).optional().describe('Optional subset of option IDs to include'),
+      defaultView: z.enum(['plan', 'elevations', '3d']).default('3d'),
+      includeAnnotations: z.boolean().default(false),
+      filename: z.string().optional(),
+    },
+    ({ projectId, optionIds, defaultView, includeAnnotations, filename }) => {
+      const project = projectId ? store.getProject(projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${projectId}" not found.`);
+      const html = buildStandaloneShareHtml(project, {
+        optionIds,
+        defaultView,
+        includeAnnotations,
+      });
+      fs.mkdirSync(exportDir, { recursive: true });
+      const safeName = (filename ?? `${project.id}-share.html`).replace(/[^a-zA-Z0-9._-]/g, '-');
+      const outPath = path.join(exportDir, safeName.endsWith('.html') ? safeName : `${safeName}.html`);
+      fs.writeFileSync(outPath, html, 'utf-8');
+      return jsonResult({
+        exported: true,
+        path: outPath,
+        bytes: Buffer.byteLength(html, 'utf-8'),
+        defaultView,
+      });
+    }
+  );
+
+  register(
+    'publish_share_gist',
+    'Publish a project snapshot to a GitHub Gist via the local "gh" CLI and return a clean shareable viewer link (?gist=<id>) for Floor Plan, Elevations, and 3D Walkthrough.',
+    {
+      projectId: z.string().optional(),
+      optionIds: z.array(z.string()).optional(),
+      defaultView: z.enum(['plan', 'elevations', '3d']).default('3d'),
+      includeAnnotations: z.boolean().default(false),
+      isPublic: z.boolean().default(false),
+      viewerBaseUrl: z.string().optional().describe('Hosted GitHub Pages viewer URL, e.g. https://<user>.github.io/builder-graid/'),
+    },
+    async ({ projectId, optionIds, defaultView, includeAnnotations, isPublic, viewerBaseUrl }) => {
+      const project = projectId ? store.getProject(projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${projectId}" not found.`);
+      const result = await publishProjectToGist(project, {
+        optionIds,
+        defaultView,
+        includeAnnotations,
+        isPublic,
+        viewerBaseUrl,
+      });
+      return jsonResult(result);
     }
   );
 
