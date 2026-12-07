@@ -1,0 +1,22 @@
+src/client/three/buildKitchenScene.ts
+  s_82866925ed5bc3::t_614bc0fde10266 2058-2059,2065,2070-2098,2102,2105-2117,2119-2120
+tests/kitchen3D.test.ts
+  s_82866925ed5bc3::t_c29fc9557fb0d7 293-346
+  s_82866925ed5bc3::t_9dae4ef689e23d 290-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0adee41599e59c195cb3db874ed7bf166e914e32",
+  "prompts": {},
+  "sessions": {
+    "s_82866925ed5bc3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24759-11ef-77f3-b0ba-e4d365c8163d",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
