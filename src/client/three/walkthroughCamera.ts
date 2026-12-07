@@ -211,3 +211,49 @@ export function computeElementLabelAnchor3D(el: KitchenElement): LabelAnchor3D {
     z: anchorZIn * IN_TO_FT,
   };
 }
+
+export interface JoystickState {
+  /** Normalized strafe axis: -1 (left) to +1 (right), deadzone applied */
+  strafe: number;
+  /** Normalized forward axis: -1 (backward) to +1 (forward/up), deadzone applied */
+  forward: number;
+  /** Clamped visual knob offset X in px */
+  knobX: number;
+  /** Clamped visual knob offset Y in px */
+  knobY: number;
+}
+
+/**
+ * Convert pointer offset (dx, dy in px from joystick center) into clamped visual knob coordinates
+ * and smooth deadzoned analog movement axes (forward = -dy, strafe = +dx).
+ */
+export function computeJoystickVector(
+  dx: number,
+  dy: number,
+  maxRadius: number,
+  deadzone = 0.12
+): JoystickState {
+  const safeMax = Math.max(1, maxRadius);
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-6) {
+    return { strafe: 0, forward: 0, knobX: 0, knobY: 0 };
+  }
+  const clampedDist = Math.min(dist, safeMax);
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const knobX = ux * clampedDist;
+  const knobY = uy * clampedDist;
+
+  const normMag = clampedDist / safeMax;
+  if (normMag <= deadzone) {
+    return { strafe: 0, forward: 0, knobX, knobY };
+  }
+  // Smoothly rescale [deadzone..1] -> [0..1] so walking starts gently right past the deadzone
+  const scaledMag = (normMag - deadzone) / (1 - deadzone);
+  return {
+    strafe: ux * scaledMag,
+    forward: -uy * scaledMag,
+    knobX,
+    knobY,
+  };
+}

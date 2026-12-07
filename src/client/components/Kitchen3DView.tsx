@@ -35,6 +35,7 @@ import {
   clampEyeHeightIn,
   collidesWithObstacles,
   computeElementLabelAnchor3D,
+  computeJoystickVector,
   computeSeatCameraPose,
   DEFAULT_STANDING_EYE_IN,
   deriveSeatedEyeHeights,
@@ -80,8 +81,13 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   const [lightingMood, setLightingMood] = useState<LightingMood3D>('daylight');
   const [smartCutaway, setSmartCutaway] = useState<boolean>(true);
   const [showMepLights, setShowMepLights] = useState<boolean>(true);
-  const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [showLabels, setShowLabels] = useState<boolean>(false);
   const [showEmptyLabelHint, setShowEmptyLabelHint] = useState<boolean>(false);
+  const [joystickUi, setJoystickUi] = useState<{ active: boolean; knobX: number; knobY: number }>({
+    active: false,
+    knobX: 0,
+    knobY: 0,
+  });
   const [activePreset, setActivePreset] = useState<ViewPreset>('dollhouse');
   const [posture, setPosture] = useState<WalkPosture>('stand');
   const [eyeHeightsIn, setEyeHeightsIn] = useState<Record<WalkPosture, number>>(() => ({
@@ -175,11 +181,72 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     pitch: -0.06,
   });
   const keysRef = useRef<Set<string>>(new Set());
-  const lookDragRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
+  const joystickVecRef = useRef<{ strafe: number; forward: number }>({ strafe: 0, forward: 0 });
+  const joystickDragRef = useRef<{
+    pointerId: number | null;
+    centerX: number;
+    centerY: number;
+  }>({ pointerId: null, centerX: 0, centerY: 0 });
+  const lookDragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    lastX: number;
+    lastY: number;
+  }>({
     active: false,
+    pointerId: null,
     lastX: 0,
     lastY: 0,
   });
+
+  // Reset joystick if leaving walk mode
+  useEffect(() => {
+    if (cameraMode !== 'walk') {
+      joystickVecRef.current = { strafe: 0, forward: 0 };
+      joystickDragRef.current.pointerId = null;
+      setJoystickUi({ active: false, knobX: 0, knobY: 0 });
+    }
+  }, [cameraMode]);
+
+  const JOYSTICK_MAX_RADIUS = 34;
+
+  const handleJoystickPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    joystickDragRef.current = { pointerId: e.pointerId, centerX, centerY };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const next = computeJoystickVector(
+      e.clientX - centerX,
+      e.clientY - centerY,
+      JOYSTICK_MAX_RADIUS
+    );
+    joystickVecRef.current = { strafe: next.strafe, forward: next.forward };
+    setJoystickUi({ active: true, knobX: next.knobX, knobY: next.knobY });
+  }, []);
+
+  const handleJoystickPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (joystickDragRef.current.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const next = computeJoystickVector(
+      e.clientX - joystickDragRef.current.centerX,
+      e.clientY - joystickDragRef.current.centerY,
+      JOYSTICK_MAX_RADIUS
+    );
+    joystickVecRef.current = { strafe: next.strafe, forward: next.forward };
+    setJoystickUi({ active: true, knobX: next.knobX, knobY: next.knobY });
+  }, []);
+
+  const handleJoystickPointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (joystickDragRef.current.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    joystickDragRef.current.pointerId = null;
+    joystickVecRef.current = { strafe: 0, forward: 0 };
+    setJoystickUi({ active: false, knobX: 0, knobY: 0 });
+  }, []);
 
   const applyWalkCamera = useCallback(() => {
     const cam = cameraRef.current;
@@ -458,20 +525,33 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
 
     const onPointerDown = (e: PointerEvent) => {
       if (cameraModeRef.current === 'walk') {
-        lookDragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
-        domEl.setPointerCapture?.(e.pointerId);
+        if (!lookDragRef.current.active) {
+          lookDragRef.current = {
+            active: true,
+            pointerId: e.pointerId,
+            lastX: e.clientX,
+            lastY: e.clientY,
+          };
+          domEl.setPointerCapture?.(e.pointerId);
+        }
       } else {
         orbitClickStart.x = e.clientX;
         orbitClickStart.y = e.clientY;
       }
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (cameraModeRef.current !== 'walk' || !lookDragRef.current.active) return;
+      if (
+        cameraModeRef.current !== 'walk' ||
+        !lookDragRef.current.active ||
+        lookDragRef.current.pointerId !== e.pointerId
+      ) {
+        return;
+      }
       const dx = e.clientX - lookDragRef.current.lastX;
       const dy = e.clientY - lookDragRef.current.lastY;
       lookDragRef.current.lastX = e.clientX;
       lookDragRef.current.lastY = e.clientY;
-      const sens = 0.0042;
+      const sens = e.pointerType === 'touch' ? 0.0052 : 0.0042;
       walkPoseRef.current.yaw -= dx * sens;
       walkPoseRef.current.pitch = Math.max(
         -1.15,
@@ -480,7 +560,10 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     };
     const onPointerUp = (e: PointerEvent) => {
       if (cameraModeRef.current === 'walk') {
-        lookDragRef.current.active = false;
+        if (lookDragRef.current.pointerId === e.pointerId) {
+          lookDragRef.current.active = false;
+          lookDragRef.current.pointerId = null;
+        }
         return;
       }
       // Click-to-select element in Orbit mode (only if user didn't drag to orbit)
@@ -531,16 +614,19 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
             cw.attachedGroups.forEach((g) => (g.visible = true));
           }
 
-          // WASD / Arrow movement with sliding collision detection
+          // WASD / Arrow + Touch Virtual Joystick movement with sliding collision detection
           const keys = keysRef.current;
-          let fwd = 0;
-          let strafe = 0;
+          const joy = joystickVecRef.current;
+          let fwd = joy.forward;
+          let strafe = joy.strafe;
           if (keys.has('w') || keys.has('arrowup')) fwd += 1;
           if (keys.has('s') || keys.has('arrowdown')) fwd -= 1;
           if (keys.has('d') || keys.has('arrowright')) strafe += 1;
           if (keys.has('a') || keys.has('arrowleft')) strafe -= 1;
 
-          if (fwd !== 0 || strafe !== 0) {
+          const inputMag = Math.hypot(fwd, strafe);
+          if (inputMag > 0.001) {
+            const clampedMag = Math.min(1, inputMag);
             const baseSpeed = postureRef.current === 'stand' ? 4.8 : 3.4;
             const speed = keys.has('shift') ? baseSpeed * 1.75 : baseSpeed; // ft/s
             const yaw = walkPoseRef.current.yaw;
@@ -552,8 +638,8 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
             let vx = forwardX * fwd + rightX * strafe;
             let vz = forwardZ * fwd + rightZ * strafe;
             const len = Math.hypot(vx, vz) || 1;
-            vx = (vx / len) * speed * dt;
-            vz = (vz / len) * speed * dt;
+            vx = (vx / len) * speed * clampedMag * dt;
+            vz = (vz / len) * speed * clampedMag * dt;
 
             const cur = walkPoseRef.current.pos;
             const { width: rw, depth: rd } = built.roomSizeFt;
@@ -767,7 +853,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       {/* WebGL Canvas Mount */}
       <div
         ref={mountRef}
-        className={`w-full h-full ${cameraMode === 'walk' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+        className={`w-full h-full touch-none ${cameraMode === 'walk' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
       />
 
       {/* Floating 3D Cabinet Purpose Labels Overlay */}
@@ -1039,6 +1125,54 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
         </div>
       </div>
 
+      {/* Mobile / Touch Virtual Analog Joystick (Walk Mode) */}
+      {cameraMode === 'walk' && (
+        <div
+          role="slider"
+          aria-label="Walkthrough movement joystick"
+          aria-valuetext={joystickUi.active ? 'Walking' : 'Idle'}
+          onPointerDown={handleJoystickPointerDown}
+          onPointerMove={handleJoystickPointerMove}
+          onPointerUp={handleJoystickPointerEnd}
+          onPointerCancel={handleJoystickPointerEnd}
+          onLostPointerCapture={handleJoystickPointerEnd}
+          className="no-print absolute bottom-28 left-4 md:bottom-24 lg:bottom-5 lg:left-5 z-20 w-28 h-28 rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center bg-[#131820]/75 backdrop-blur-md border border-slate-600/70 shadow-2xl"
+        >
+          {/* Subtle inner guide ring */}
+          <div className="absolute inset-3 rounded-full border border-slate-500/35 pointer-events-none" />
+          {/* Cardinal directional arrows */}
+          <span className="absolute top-1.5 text-[9px] text-slate-400/80 pointer-events-none leading-none">
+            ▲
+          </span>
+          <span className="absolute bottom-1.5 text-[9px] text-slate-400/80 pointer-events-none leading-none">
+            ▼
+          </span>
+          <span className="absolute left-2 text-[9px] text-slate-400/80 pointer-events-none leading-none">
+            ◀
+          </span>
+          <span className="absolute right-2 text-[9px] text-slate-400/80 pointer-events-none leading-none">
+            ▶
+          </span>
+          {/* Draggable Analog Thumb Knob */}
+          <div
+            style={{
+              transform: `translate3d(${joystickUi.knobX.toFixed(1)}px, ${joystickUi.knobY.toFixed(1)}px, 0)`,
+            }}
+            className={`w-11 h-11 rounded-full pointer-events-none border-2 shadow-lg flex items-center justify-center transition-colors ${
+              joystickUi.active
+                ? 'bg-amber-500 border-amber-200 shadow-amber-500/40'
+                : 'bg-slate-700/90 border-slate-400/80'
+            }`}
+          >
+            <div
+              className={`w-3.5 h-3.5 rounded-full ${
+                joystickUi.active ? 'bg-slate-950/60' : 'bg-slate-300/70'
+              }`}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Bottom Walkthrough / Orbit HUD */}
       <div className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-10 max-w-[96%] flex flex-col items-center gap-1.5 bg-[#131820]/94 backdrop-blur border border-slate-700/80 rounded-xl px-3.5 py-2 shadow-2xl text-[11px]">
         {cameraMode === 'walk' ? (
@@ -1122,14 +1256,18 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
               )}
             </div>
 
-            {/* Bottom Row: Keyboard Hints & Live Coordinates */}
+            {/* Bottom Row: Keyboard / Touch Hints & Live Coordinates */}
             <div className="flex flex-wrap items-center justify-center gap-2 text-[10.5px] text-slate-400">
-              <span className="text-slate-300">
-                <strong className="text-white">WASD</strong> walk ·{' '}
+              <span className="hidden sm:inline text-slate-300">
+                <strong className="text-white">WASD / Joystick</strong> walk ·{' '}
                 <strong className="text-white">Drag</strong> look ·{' '}
                 <strong className="text-white">C</strong> sit/stand ·{' '}
                 <strong className="text-white">Q/E</strong> height ·{' '}
                 <strong className="text-white">Shift</strong> faster
+              </span>
+              <span className="sm:hidden text-slate-300">
+                <strong className="text-white">Joystick</strong> walk ·{' '}
+                <strong className="text-white">Drag</strong> look
               </span>
               <span className="text-slate-600">|</span>
               <span className="font-mono-arch text-slate-400">

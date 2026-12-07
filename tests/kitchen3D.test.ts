@@ -6,6 +6,7 @@ import {
   clampEyeHeightIn,
   collidesWithObstacles,
   computeElementLabelAnchor3D,
+  computeJoystickVector,
   computeSeatCameraPose,
   DEFAULT_STANDING_EYE_IN,
   deriveSeatedEyeHeights,
@@ -475,5 +476,32 @@ describe('Custom 3D appliances & external mesh fitting', () => {
     expect(detectModelFormat({ url: '/api/assets/mixer.obj', rotationY: 0, fit: 'contain' })).toBe('obj');
     expect(detectModelFormat({ url: '/api/assets/oven.gltf', rotationY: 0, fit: 'contain' })).toBe('gltf');
     expect(detectModelFormat({ url: '/api/assets/coffee.glb', rotationY: 0, fit: 'contain' })).toBe('glb');
+  });
+
+  it('computes deadzoned, clamped analog movement vectors for the mobile walkthrough joystick', () => {
+    // Inside deadzone -> zero velocity, visual knob still tracks subtle touch
+    const idle = computeJoystickVector(2, -2, 34, 0.12);
+    expect(idle.strafe).toBe(0);
+    expect(idle.forward).toBe(0);
+
+    // Dragging straight up beyond radius -> clamped to maxRadius, full forward (+1), zero strafe
+    const up = computeJoystickVector(0, -80, 34, 0.12);
+    expect(up.knobX).toBeCloseTo(0, 5);
+    expect(up.knobY).toBeCloseTo(-34, 5);
+    expect(up.forward).toBeCloseTo(1, 5);
+    expect(up.strafe).toBeCloseTo(0, 5);
+
+    // Dragging straight right halfway -> proportional analog speed between 0 and 1
+    const halfRight = computeJoystickVector(17, 0, 34, 0.12);
+    expect(halfRight.strafe).toBeGreaterThan(0.4);
+    expect(halfRight.strafe).toBeLessThan(0.5);
+    expect(halfRight.forward).toBeCloseTo(0, 5);
+
+    // Diagonal drag beyond radius -> clamped unit magnitude
+    const diag = computeJoystickVector(60, 60, 34, 0.12);
+    expect(Math.hypot(diag.knobX, diag.knobY)).toBeCloseTo(34, 4);
+    expect(Math.hypot(diag.strafe, diag.forward)).toBeCloseTo(1, 4);
+    expect(diag.strafe).toBeGreaterThan(0);
+    expect(diag.forward).toBeLessThan(0);
   });
 });
