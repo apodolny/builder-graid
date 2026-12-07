@@ -32,8 +32,46 @@ function parseViewParam(raw: string | null): SharedViewTab {
 }
 
 async function fetchProjectFromGist(gistId: string): Promise<Project> {
-  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`);
-  if (!res.ok) throw new Error(`Failed to fetch GitHub Gist "${gistId}" (HTTP ${res.status})`);
+  const cleanId = gistId.trim().replace(/^.*\/([a-f0-9]+)\/?$/i, '$1');
+  const cacheKey = `bgraid-gist:${cleanId}`;
+
+  // 1. Primary path: GitHub's CDN-backed raw Gist endpoint (supports public & secret gists,
+  //    has Access-Control-Allow-Origin: *, and avoids api.github.com's 60 req/hr 403 rate limit!)
+  try {
+    const rawRes = await fetch(
+      `https://gist.githubusercontent.com/raw/${encodeURIComponent(cleanId)}`
+    );
+    if (rawRes.ok) {
+      const text = await rawRes.text();
+      const parsed = ProjectSchema.parse(JSON.parse(text));
+      try {
+        sessionStorage.setItem(cacheKey, text);
+      } catch {
+        // ignore quota errors
+      }
+      return parsed;
+    }
+  } catch {
+    // Fall through to GitHub REST API (e.g. for multi-file gists where .bgraid.json isn't file #1)
+  }
+
+  // 2. Fallback path: GitHub REST API (for multi-file gists)
+  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(cleanId)}`);
+  if (!res.ok) {
+    // If rate-limited (403), serve cached copy if available from this browser session
+    try {
+      const cached = sessionStorage.getItem(cacheKey);
+      if (cached) return ProjectSchema.parse(JSON.parse(cached));
+    } catch {
+      // ignore
+    }
+    if (res.status === 403) {
+      throw new Error(
+        `GitHub API rate limit exceeded (HTTP 403) while loading Gist "${cleanId}". Wait a few minutes or open a standalone #share= link.`
+      );
+    }
+    throw new Error(`Failed to fetch GitHub Gist "${cleanId}" (HTTP ${res.status})`);
+  }
   const gist = await res.json();
   const files = Object.values(gist.files ?? {}) as Array<{
     filename?: string;
@@ -52,7 +90,13 @@ async function fetchProjectFromGist(gistId: string): Promise<Project> {
         ? await fetch(target.raw_url).then((r) => r.text())
         : '';
   if (!text) throw new Error('Gist file content is empty.');
-  return ProjectSchema.parse(JSON.parse(text));
+  const parsed = ProjectSchema.parse(JSON.parse(text));
+  try {
+    sessionStorage.setItem(cacheKey, text);
+  } catch {
+    // ignore
+  }
+  return parsed;
 }
 
 async function fetchProjectFromUrl(url: string): Promise<Project> {
