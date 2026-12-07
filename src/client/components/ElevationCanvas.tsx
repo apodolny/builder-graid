@@ -453,6 +453,91 @@ const SingleElevationSvg: React.FC<{
           );
         }
 
+        // Custom 3D Appliance silhouette
+        if (el.type === 'custom_appliance') {
+          const preset = el.customModel?.preset ?? 'generic_box';
+          const hasMesh = Boolean(el.customModel?.url || el.customModel?.dataUrl);
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={rh}
+                rx={1}
+                fill="#ede9fe"
+                stroke={isSelected ? '#d97706' : '#4f46e5'}
+                strokeWidth={isSelected ? 1.2 : 0.75}
+              />
+              {(preset === 'toaster_oven' || preset === 'steam_oven' || preset === 'builtin_coffee') && (
+                <rect
+                  x={rx + rw * 0.12}
+                  y={ry + rh * 0.22}
+                  width={rw * 0.76}
+                  height={rh * 0.56}
+                  rx={0.8}
+                  fill="#cbd5e1"
+                  stroke="#475569"
+                  strokeWidth={0.45}
+                />
+              )}
+              {preset === 'espresso_machine' && (
+                <>
+                  <rect
+                    x={rx + rw * 0.12}
+                    y={ry + rh * 0.78}
+                    width={rw * 0.76}
+                    height={rh * 0.22}
+                    fill="#cbd5e1"
+                    stroke="#64748b"
+                    strokeWidth={0.4}
+                  />
+                  <line
+                    x1={rx + rw * 0.25}
+                    y1={ry + rh * 0.36}
+                    x2={rx + rw * 0.75}
+                    y2={ry + rh * 0.36}
+                    stroke="#4f46e5"
+                    strokeWidth={0.55}
+                  />
+                </>
+              )}
+              <text
+                x={rx + rw / 2}
+                y={ry + rh / 2 + 1.2}
+                textAnchor="middle"
+                fontSize={Math.min(3.8, Math.max(2.4, rw * 0.2))}
+                fontFamily="ui-monospace, monospace"
+                fontWeight={700}
+                fill={isSelected ? '#b45309' : '#3730a3'}
+              >
+                {el.code}
+              </text>
+              {hasMesh && (
+                <text
+                  x={rx + rw - 1.2}
+                  y={ry + 3.4}
+                  textAnchor="end"
+                  fontSize={2.4}
+                  fontFamily="ui-monospace, monospace"
+                  fontWeight={700}
+                  fill="#4f46e5"
+                >
+                  3D
+                </text>
+              )}
+            </g>
+          );
+        }
+
         // Dining Tables (Rectangular 4-leg or Round Pedestal silhouette)
         if (el.category === 'furniture') {
           const topH = 1.8;

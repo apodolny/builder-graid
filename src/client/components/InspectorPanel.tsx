@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { RotateCw, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Box, RotateCw, Trash2, Upload, X } from 'lucide-react';
 import type {
   BackFaceStyle,
+  CustomApplianceFinish,
+  CustomAppliancePreset,
+  CustomModelSpec,
   DesignOption,
   DoorStyle,
   KitchenElement,
@@ -15,6 +18,7 @@ import type {
   UnitSystem,
 } from '@shared/schema';
 import { formatShortDim, parseDimension } from '@shared/units';
+import { apiUploadModelAsset } from '../api';
 import { resolveOptionMaterials } from '../three/buildKitchenScene';
 import type { SelectionTarget } from './PlanCanvas';
 
@@ -187,6 +191,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onDeleteOption,
 }) => {
   const units = project.meta.units;
+  const modelFileRef = useRef<HTMLInputElement>(null);
+  const [modelUploading, setModelUploading] = useState(false);
+  const [modelUploadErr, setModelUploadErr] = useState<string | null>(null);
 
   const selectedEl =
     selection?.kind === 'element'
@@ -565,6 +572,204 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </select>
                 </div>
               </div>
+
+              {/* Custom 3D Appliance & External .GLB / .GLTF / .OBJ Model Controls */}
+              {(selectedEl.category === 'appliance' ||
+                selectedEl.type === 'custom_appliance' ||
+                selectedEl.category === 'furniture' ||
+                Boolean(selectedEl.customModel)) && (
+                <div className="border-t border-slate-800/80 pt-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-mono-arch uppercase text-indigo-300 tracking-wider flex items-center gap-1">
+                      <Box className="w-3 h-3" />
+                      3D Appliance / Mesh
+                    </span>
+                    {(selectedEl.customModel?.url || selectedEl.customModel?.dataUrl) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateElement(selectedEl.id, {
+                            customModel:
+                              selectedEl.type === 'custom_appliance'
+                                ? {
+                                    preset: selectedEl.customModel?.preset ?? 'generic_box',
+                                    finish: selectedEl.customModel?.finish ?? 'stainless',
+                                    rotationY: 0,
+                                    fit: 'contain',
+                                  }
+                                : undefined,
+                          })
+                        }
+                        className="text-[10px] text-rose-400 hover:text-rose-300 flex items-center gap-0.5"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                        Clear Mesh
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedEl.type === 'custom_appliance' && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-0.5">3D Preset</label>
+                        <select
+                          value={selectedEl.customModel?.preset ?? 'generic_box'}
+                          onChange={(e) =>
+                            onUpdateElement(selectedEl.id, {
+                              customModel: {
+                                ...(selectedEl.customModel ?? { rotationY: 0, fit: 'contain' }),
+                                preset: e.target.value as CustomAppliancePreset,
+                              },
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-slate-100"
+                        >
+                          <option value="espresso_machine">Espresso Machine</option>
+                          <option value="stand_mixer">Stand Mixer</option>
+                          <option value="toaster_oven">Toaster / Air-Fryer</option>
+                          <option value="builtin_coffee">Built-In Coffee</option>
+                          <option value="steam_oven">Steam / Speed Oven</option>
+                          <option value="ice_maker">Ice Maker</option>
+                          <option value="generic_box">Custom Box</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-0.5">Finish</label>
+                        <select
+                          value={selectedEl.customModel?.finish ?? 'stainless'}
+                          onChange={(e) =>
+                            onUpdateElement(selectedEl.id, {
+                              customModel: {
+                                ...(selectedEl.customModel ?? { rotationY: 0, fit: 'contain' }),
+                                finish: e.target.value as CustomApplianceFinish,
+                              },
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-slate-100"
+                        >
+                          <option value="stainless">Stainless</option>
+                          <option value="matte_black">Matte Black</option>
+                          <option value="white">White</option>
+                          <option value="brass">Brass</option>
+                          <option value="panel_ready">Panel-Ready</option>
+                          <option value="custom">Custom</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
+                  <input
+                    ref={modelFileRef}
+                    type="file"
+                    accept=".glb,.gltf,.obj"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setModelUploadErr(null);
+                      setModelUploading(true);
+                      try {
+                        const uploaded = await apiUploadModelAsset(file);
+                        const nextSpec: CustomModelSpec = {
+                          ...(selectedEl.customModel ?? { rotationY: 0, fit: 'contain' }),
+                          url: uploaded.url,
+                          dataUrl: uploaded.dataUrl,
+                          filename: uploaded.filename,
+                          format: uploaded.format,
+                        };
+                        onUpdateElement(selectedEl.id, { customModel: nextSpec });
+                      } catch (err) {
+                        setModelUploadErr(
+                          err instanceof Error ? err.message : 'Upload failed'
+                        );
+                      } finally {
+                        setModelUploading(false);
+                      }
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    disabled={modelUploading}
+                    onClick={() => modelFileRef.current?.click()}
+                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 text-[11px] font-medium transition"
+                  >
+                    <Upload className="w-3 h-3" />
+                    {modelUploading
+                      ? 'Uploading 3D model...'
+                      : selectedEl.customModel?.filename
+                        ? `Replace: ${selectedEl.customModel.filename}`
+                        : 'Upload .GLB / .GLTF / .OBJ'}
+                  </button>
+
+                  {modelUploadErr && (
+                    <div className="text-[10px] text-rose-400">{modelUploadErr}</div>
+                  )}
+
+                  <div>
+                    <label className="text-[10px] text-slate-400 block mb-0.5">
+                      3D Model URL (.glb / .gltf / .obj)
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedEl.customModel?.url ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        if (!val && !selectedEl.customModel?.dataUrl && selectedEl.type !== 'custom_appliance') {
+                          onUpdateElement(selectedEl.id, { customModel: undefined });
+                        } else {
+                          onUpdateElement(selectedEl.id, {
+                            customModel: {
+                              ...(selectedEl.customModel ?? { rotationY: 0, fit: 'contain' }),
+                              url: val || undefined,
+                              dataUrl: val ? undefined : selectedEl.customModel?.dataUrl,
+                            },
+                          });
+                        }
+                      }}
+                      placeholder="https://... or /api/assets/..."
+                      className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono-arch text-slate-200 placeholder:text-slate-600"
+                    />
+                  </div>
+
+                  {(selectedEl.customModel?.url || selectedEl.customModel?.dataUrl) && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateElement(selectedEl.id, {
+                            customModel: {
+                              ...(selectedEl.customModel ?? { rotationY: 0, fit: 'contain' }),
+                              rotationY: ((selectedEl.customModel?.rotationY ?? 0) + 90) % 360,
+                            },
+                          })
+                        }
+                        className="bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono-arch text-slate-200 flex items-center justify-between"
+                        title="Rotate custom 3D mesh orientation"
+                      >
+                        <span>Mesh {selectedEl.customModel?.rotationY ?? 0}°</span>
+                        <RotateCw className="w-3 h-3 text-indigo-300" />
+                      </button>
+                      <select
+                        value={selectedEl.customModel?.fit ?? 'contain'}
+                        onChange={(e) =>
+                          onUpdateElement(selectedEl.id, {
+                            customModel: {
+                              ...(selectedEl.customModel ?? { rotationY: 0, fit: 'contain' }),
+                              fit: e.target.value as 'contain' | 'stretch',
+                            },
+                          })
+                        }
+                        className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-slate-200"
+                      >
+                        <option value="contain">Fit: Contain</option>
+                        <option value="stretch">Fit: Stretch</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {selectedEl.category === 'island' && (
                 <div className="border-t border-slate-800/80 pt-2.5 space-y-2">

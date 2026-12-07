@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildKitchenScene, IN_TO_FT } from '../src/client/three/buildKitchenScene';
+import { detectModelFormat, normalizeAndFitModel } from '../src/client/three/customModelLoader';
 import {
   clampEyeHeightIn,
   collidesWithObstacles,
@@ -344,4 +345,135 @@ describe('backsplash opening cutouts', () => {
         scene.dispose();
       }
     });
+});
+
+describe('Custom 3D appliances & external mesh fitting', () => {
+  it('renders procedural custom 3D appliance presets at countertop elevation without adding floor obstacles', () => {
+    const project = createStarterProject();
+    const option = project.options[0];
+    const presets = [
+      'espresso_machine',
+      'stand_mixer',
+      'toaster_oven',
+      'builtin_coffee',
+      'steam_oven',
+      'ice_maker',
+      'generic_box',
+    ] as const;
+
+    option.elements = presets.map((preset, idx) =>
+      KitchenElementSchema.parse({
+        id: `custom-${preset}`,
+        code: `C${idx}`,
+        name: `Custom ${preset}`,
+        category: 'appliance',
+        type: 'custom_appliance',
+        x: 10 + idx * 20,
+        y: 6,
+        width: 14,
+        depth: 16,
+        height: 15,
+        elevation: 36,
+        rotation: 0,
+        customModel: {
+          preset,
+          finish: idx % 2 === 0 ? 'stainless' : 'matte_black',
+        },
+      })
+    );
+
+    const scene = buildKitchenScene(project, option, 'realistic', 'daylight');
+    try {
+      // Countertop custom appliances (elevation 36") must not block walkthrough floor collisions
+      expect(scene.obstacles).toHaveLength(0);
+      expect(scene.customModelSlots).toHaveLength(0);
+
+      for (const preset of presets) {
+        const grp = scene.root.children.find((c) => c.userData.elementId === `custom-${preset}`)!;
+        expect(grp).toBeTruthy();
+        grp.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(grp);
+        // Bottom sits cleanly on counter at 36" AFF
+        expect(box.min.y / IN_TO_FT).toBeCloseTo(36, 1);
+        // Height stays near 15"
+        expect(box.max.y / IN_TO_FT).toBeGreaterThanOrEqual(49);
+        expect(box.max.y / IN_TO_FT).toBeLessThanOrEqual(52);
+      }
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it('registers customModelSlots for elements with external .glb/.obj URLs while keeping a fallback placeholder', () => {
+    const project = createStarterProject();
+    const option = project.options[0];
+    option.elements = [
+      KitchenElementSchema.parse({
+        id: 'glb-espresso',
+        code: 'ESPR',
+        name: 'La Marzocco Linea Micra',
+        category: 'appliance',
+        type: 'custom_appliance',
+        x: 24,
+        y: 6,
+        width: 12,
+        depth: 15,
+        height: 14,
+        elevation: 36,
+        customModel: {
+          url: '/api/assets/linea-micra.glb',
+          filename: 'linea-micra.glb',
+          format: 'glb',
+          preset: 'espresso_machine',
+          rotationY: 90,
+          fit: 'contain',
+        },
+      }),
+    ];
+
+    const scene = buildKitchenScene(project, option, 'realistic', 'daylight');
+    try {
+      expect(scene.customModelSlots).toHaveLength(1);
+      const slot = scene.customModelSlots[0];
+      expect(slot.elementId).toBe('glb-espresso');
+      expect(slot.spec.url).toBe('/api/assets/linea-micra.glb');
+      expect(slot.placeholder.children.length).toBeGreaterThan(0);
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it('normalizes, grounds (min.y = 0), rotates, and scales arbitrary 3D meshes in contain and stretch modes', () => {
+    // Raw mesh with arbitrary offset and non-cubic proportions (4 x 2 x 1)
+    const makeRaw = () => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(4, 2, 1), new THREE.MeshBasicMaterial());
+      m.position.set(10, -5, 7);
+      return m;
+    };
+
+    // Contain mode into 2 x 2 x 2 target: uniform scale = 0.5 -> size 2 x 1 x 0.5
+    const contained = normalizeAndFitModel(makeRaw(), 2, 2, 2, 0, 'contain');
+    const cBox = new THREE.Box3().setFromObject(contained);
+    const cSize = cBox.getSize(new THREE.Vector3());
+    const cCenter = cBox.getCenter(new THREE.Vector3());
+    expect(cBox.min.y).toBeCloseTo(0, 4);
+    expect(cCenter.x).toBeCloseTo(0, 4);
+    expect(cCenter.z).toBeCloseTo(0, 4);
+    expect(cSize.x).toBeCloseTo(2, 4);
+    expect(cSize.y).toBeCloseTo(1, 4);
+    expect(cSize.z).toBeCloseTo(0.5, 4);
+
+    // Stretch mode + 90 deg rotation swaps X and Z before fitting to exact 1.5 x 1.2 x 2.4
+    const stretched = normalizeAndFitModel(makeRaw(), 1.5, 1.2, 2.4, 90, 'stretch');
+    const sBox = new THREE.Box3().setFromObject(stretched);
+    const sSize = sBox.getSize(new THREE.Vector3());
+    expect(sBox.min.y).toBeCloseTo(0, 4);
+    expect(sSize.x).toBeCloseTo(1.5, 4);
+    expect(sSize.y).toBeCloseTo(1.2, 4);
+    expect(sSize.z).toBeCloseTo(2.4, 4);
+
+    expect(detectModelFormat({ url: '/api/assets/mixer.obj', rotationY: 0, fit: 'contain' })).toBe('obj');
+    expect(detectModelFormat({ url: '/api/assets/oven.gltf', rotationY: 0, fit: 'contain' })).toBe('gltf');
+    expect(detectModelFormat({ url: '/api/assets/coffee.glb', rotationY: 0, fit: 'contain' })).toBe('glb');
+  });
 });

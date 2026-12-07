@@ -520,9 +520,15 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
           {layers.baseCabinets &&
             [...option.elements]
               .sort((a, b) => {
-                const rank = (c: KitchenElement['category']) =>
-                  c === 'seating' ? 0 : c === 'furniture' ? 2 : 1;
-                return rank(a.category) - rank(b.category);
+                const rank = (el: KitchenElement) =>
+                  el.type === 'custom_appliance' && el.elevation >= 24
+                    ? 3
+                    : el.category === 'seating'
+                      ? 0
+                      : el.category === 'furniture'
+                        ? 2
+                        : 1;
+                return rank(a) - rank(b);
               })
               .map((el) => {
               if (
@@ -541,7 +547,10 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               let stroke = '#1e293b';
               if (el.category === 'island') fill = '#fef9c3';
               else if (el.category === 'tall_cabinet') fill = '#e2e8f0';
-              else if (el.category === 'appliance') fill = '#eff6ff';
+              else if (el.type === 'custom_appliance') {
+                fill = '#ede9fe';
+                stroke = '#4f46e5';
+              } else if (el.category === 'appliance') fill = '#eff6ff';
               else if (el.category === 'fixture') fill = '#e0f2fe';
               else if (el.category === 'corner_cabinet') fill = '#f8fafc';
 
@@ -771,10 +780,26 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
                     y={fp.y}
                     width={fp.w}
                     height={fp.h}
+                    rx={el.type === 'custom_appliance' ? 1.5 : 0}
                     fill={fill}
                     stroke={isSelected ? '#d97706' : stroke}
-                    strokeWidth={isSelected ? 1.2 : 0.65}
+                    strokeWidth={isSelected ? 1.2 : el.type === 'custom_appliance' ? 0.85 : 0.65}
                   />
+                  {/* Custom 3D mesh badge dot */}
+                  {el.customModel && (el.customModel.url || el.customModel.dataUrl) && (
+                    <text
+                      x={fp.x + fp.w - 1.5}
+                      y={fp.y + 3.6}
+                      textAnchor="end"
+                      fontSize={2.8}
+                      fontFamily="ui-monospace, monospace"
+                      fontWeight={700}
+                      fill="#4f46e5"
+                      pointerEvents="none"
+                    >
+                      3D
+                    </text>
+                  )}
                   {/* Front face edge highlight */}
                   <line
                     x1={frontLine.x1}

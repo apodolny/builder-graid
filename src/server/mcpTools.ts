@@ -17,6 +17,9 @@ import { generateSchedules } from '../shared/schedules.js';
 import {
   AnnotationCategorySchema,
   BackFaceSchema,
+  CustomApplianceFinishSchema,
+  CustomAppliancePresetSchema,
+  CustomModelSpecSchema,
   DoorStyleSchema,
   ElementCategorySchema,
   ElementTypeSchema,
@@ -655,6 +658,9 @@ export function createBuilderGraidMcpServer(
       material: MaterialSpecSchema.optional().describe(
         'Optional per-element 3D material override ({ color, secondaryColor, pattern, roughness, metalness, tileScale })'
       ),
+      customModel: CustomModelSpecSchema.optional().describe(
+        'Optional custom 3D model (.glb/.gltf/.obj url or dataUrl) or procedural custom appliance preset'
+      ),
       drawerHeights: z
         .array(DimValueSchema)
         .max(6)
@@ -716,6 +722,7 @@ export function createBuilderGraidMcpServer(
         interiorLight: args.interiorLight ?? cat?.interiorLight,
         waterfallSides: args.waterfallSides,
         material: args.material,
+        customModel: args.customModel ?? cat?.customModel,
         drawerHeights,
         doorWidths,
         countertop: args.countertop ?? cat?.countertop ?? false,
@@ -860,6 +867,76 @@ export function createBuilderGraidMcpServer(
   );
 
   register(
+    'add_custom_appliance',
+    'Add a custom 3D appliance (countertop or built-in) using either a procedural 3D preset (espresso_machine, stand_mixer, toaster_oven, builtin_coffee, steam_oven, ice_maker, generic_box) or an external/uploaded .glb, .gltf, or .obj 3D model URL.',
+    {
+      projectId: z.string().optional(),
+      optionId: z.string().optional(),
+      code: z.string().default('CAPP').describe('Short architectural tag code, e.g. "ESPR", "MIXR", "STEAM24"'),
+      name: z.string().min(1).describe('Human-readable appliance name, e.g. "La Marzocco Linea Micra" or "Miele Combi Steam Oven"'),
+      purpose: z.string().optional().describe('Optional floating 3D label text'),
+      x: DimValueSchema,
+      y: DimValueSchema,
+      width: DimValueSchema.default(14),
+      depth: DimValueSchema.default(16),
+      height: DimValueSchema.default(15),
+      elevation: DimValueSchema.default(36).describe('Bottom height AFF (36" for countertop appliances, 0" for floor-standing, or cutout height for built-ins)'),
+      rotation: RotationSchema.default(0),
+      wallId: z.string().optional(),
+      preset: CustomAppliancePresetSchema.default('generic_box').describe('Procedural 3D silhouette when no modelUrl is given'),
+      finish: CustomApplianceFinishSchema.default('stainless'),
+      modelUrl: z.string().optional().describe('Optional URL or /api/assets/<file> path to a .glb, .gltf, or .obj 3D mesh'),
+      modelRotationY: z.number().default(0).describe('Extra Y rotation (degrees) to align imported 3D mesh front to +Z'),
+      modelFit: z.enum(['contain', 'stretch']).default('contain'),
+      material: MaterialSpecSchema.optional(),
+      unitCost: z.number().min(0).default(1200),
+      notes: z.string().optional(),
+    },
+    (args) => {
+      const project = args.projectId ? store.getProject(args.projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${args.projectId}" not found.`);
+      const opt = getOptionOrThrow(project, args.optionId);
+      const u = project.meta.units;
+
+      const el: KitchenElement = {
+        id: makeId('el'),
+        code: args.code,
+        name: args.name,
+        purpose: args.purpose,
+        category: 'appliance',
+        type: 'custom_appliance',
+        x: resolveDim(args.x, u) ?? 0,
+        y: resolveDim(args.y, u) ?? 0,
+        width: resolveDim(args.width, u) ?? 14,
+        depth: resolveDim(args.depth, u) ?? 16,
+        height: resolveDim(args.height, u) ?? 15,
+        elevation: resolveDim(args.elevation, u) ?? 36,
+        rotation: args.rotation,
+        wallId: args.wallId,
+        doors: 0,
+        drawers: 0,
+        hingeSide: 'none',
+        countertop: false,
+        material: args.material,
+        customModel: {
+          ...(args.modelUrl ? { url: args.modelUrl } : {}),
+          preset: args.preset,
+          finish: args.finish,
+          rotationY: args.modelRotationY,
+          fit: args.modelFit,
+        },
+        unitCost: args.unitCost,
+        notes: args.notes,
+      };
+
+      opt.elements.push(el);
+      opt.updatedAt = new Date().toISOString();
+      store.saveProject(project, 'mcp', `MCP: Added custom 3D appliance "${el.name}" to ${opt.name}`);
+      return jsonResult({ added: el, optionId: opt.id });
+    }
+  );
+
+  register(
     'update_element',
     'Modify an existing kitchen element (move, resize, rotate, change elevation, front doors/drawers, island backFace panel/cabinets/wainscoting/open_shelving, notes/cost/overhang).',
     {
@@ -900,6 +977,9 @@ export function createBuilderGraidMcpServer(
         .describe('Stone waterfall legs on countertop slabs or islands (left, right, front, back)'),
       material: MaterialSpecSchema.optional().describe(
         'Optional per-element 3D material override ({ color, secondaryColor, pattern, roughness, metalness, tileScale })'
+      ),
+      customModel: CustomModelSpecSchema.nullable().optional().describe(
+        'Attach or update a custom 3D model (.glb/.gltf/.obj) or procedural appliance preset (pass null to clear)'
       ),
       drawerHeights: z
         .array(DimValueSchema)
@@ -953,6 +1033,9 @@ export function createBuilderGraidMcpServer(
       if (args.interiorLight !== undefined) el.interiorLight = args.interiorLight;
       if (args.waterfallSides !== undefined) el.waterfallSides = args.waterfallSides;
       if (args.material !== undefined) el.material = { ...(el.material ?? {}), ...args.material };
+      if (args.customModel !== undefined) {
+        el.customModel = args.customModel === null ? undefined : args.customModel;
+      }
       if (args.drawerHeights !== undefined) {
         el.drawerHeights = resolveDimArray(args.drawerHeights, u);
         if (args.drawers === undefined && el.doors === 0 && el.drawerHeights?.length) {

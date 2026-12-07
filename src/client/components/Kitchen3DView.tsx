@@ -27,6 +27,11 @@ import {
   type RenderStyle3D,
 } from '../three/buildKitchenScene';
 import {
+  disposeObject3D,
+  loadExternalModel,
+  normalizeAndFitModel,
+} from '../three/customModelLoader';
+import {
   clampEyeHeightIn,
   collidesWithObstacles,
   computeElementLabelAnchor3D,
@@ -47,6 +52,7 @@ interface Kitchen3DViewProps {
   option: DesignOption;
   selection?: SelectionTarget;
   onSelect?: (sel: SelectionTarget) => void;
+  onOpenCustomAppliance?: () => void;
 }
 
 type CameraMode = 'orbit' | 'walk';
@@ -57,6 +63,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   option,
   selection,
   onSelect,
+  onOpenCustomAppliance,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const onSelectRef = useRef(onSelect);
@@ -695,6 +702,39 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     builtRef.current = built;
     scene.add(built.root);
 
+    // Asynchronously load any external .glb/.gltf/.obj custom 3D models into their slots
+    let cancelled = false;
+    if (built.customModelSlots.length > 0) {
+      for (const slot of built.customModelSlots) {
+        loadExternalModel(slot.spec)
+          .then((raw) => {
+            if (cancelled) {
+              disposeObject3D(raw);
+              return;
+            }
+            const fitted = normalizeAndFitModel(
+              raw,
+              slot.widthFt,
+              slot.heightFt,
+              slot.depthFt,
+              slot.spec.rotationY ?? 0,
+              slot.spec.fit ?? 'contain'
+            );
+            fitted.traverse((obj) => {
+              obj.userData.elementId = slot.elementId;
+            });
+            slot.placeholder.visible = false;
+            slot.group.add(fitted);
+          })
+          .catch((err) => {
+            // Keep procedural fallback placeholder visible if remote URL/file fails to load
+            if (!cancelled) {
+              console.warn(`[3D] Failed to load custom model for ${slot.elementId}:`, err);
+            }
+          });
+      }
+    }
+
     // Position camera nicely on initial load (preserve user's camera when toggling style/options)
     if (camera.position.lengthSq() < 0.01) {
       const { width: roomW, depth: roomD, height: roomH } = built.roomSizeFt;
@@ -707,6 +747,10 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       controls.target.set(built.roomCenter.x, 2.6, built.roomCenter.z);
       controls.update();
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [project, option, renderStyle, lightingMood, selection]);
 
   const presets: Array<{ id: ViewPreset; label: string }> = [
@@ -861,6 +905,16 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
 
         {/* Right: Visual Style, Lighting Mood & Smart Cutaway Toggles */}
         <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          {onOpenCustomAppliance && (
+            <button
+              onClick={onOpenCustomAppliance}
+              title="Add a custom 3D appliance (.glb / .gltf / .obj or 3D preset)"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border shadow-xl transition bg-indigo-500/90 hover:bg-indigo-400 border-indigo-300/60 text-white"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>3D Appliance</span>
+            </button>
+          )}
           {/* Realistic vs Architectural Clay */}
           <div className="flex items-center bg-[#131820]/95 backdrop-blur border border-slate-700/80 rounded-lg p-0.5 shadow-xl text-[11px]">
             <button

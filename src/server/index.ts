@@ -46,7 +46,7 @@ export function createAppServer(options?: {
 
   const app = express();
   app.use(cors());
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '30mb' }));
 
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
@@ -87,6 +87,63 @@ export function createAppServer(options?: {
 
   app.get('/api/catalog', (_req, res) => {
     res.json({ elements: ELEMENT_CATALOG, mep: MEP_CATALOG });
+  });
+
+  // 3D Custom Appliance Model Assets (.glb / .gltf / .obj)
+  const assetsDir = path.join(store.dataDir, 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+
+  app.post('/api/assets/upload', (req, res) => {
+    try {
+      const { filename, base64 } = req.body ?? {};
+      if (typeof filename !== 'string' || typeof base64 !== 'string' || !base64) {
+        return res.status(400).json({ error: 'Expected { filename, base64 } payload' });
+      }
+      const extMatch = filename.toLowerCase().match(/\.(glb|gltf|obj)$/);
+      if (!extMatch) {
+        return res.status(400).json({ error: 'Only .glb, .gltf, and .obj 3D model files are supported' });
+      }
+      const ext = extMatch[1] as 'glb' | 'gltf' | 'obj';
+      const stem = path
+        .basename(filename, path.extname(filename))
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40) || 'model';
+      const storedName = `${stem}-${Date.now().toString(36)}.${ext}`;
+      const cleanBase64 = base64.includes(',') ? base64.slice(base64.indexOf(',') + 1) : base64;
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.byteLength > 25 * 1024 * 1024) {
+        return res.status(413).json({ error: '3D model exceeds 25 MB limit' });
+      }
+      fs.writeFileSync(path.join(assetsDir, storedName), buf);
+      res.status(201).json({
+        url: `/api/assets/${storedName}`,
+        filename,
+        storedName,
+        format: ext,
+        sizeBytes: buf.byteLength,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/assets/:filename', (req, res) => {
+    const safe = path.basename(req.params.filename);
+    if (!/^[a-zA-Z0-9._-]+\.(glb|gltf|obj)$/i.test(safe)) {
+      return res.status(400).json({ error: 'Invalid asset filename' });
+    }
+    const target = path.join(assetsDir, safe);
+    if (!fs.existsSync(target)) {
+      return res.status(404).json({ error: 'Asset not found' });
+    }
+    const lower = safe.toLowerCase();
+    if (lower.endsWith('.glb')) res.type('model/gltf-binary');
+    else if (lower.endsWith('.gltf')) res.type('model/gltf+json');
+    else res.type('text/plain');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(target);
   });
 
   app.get('/api/projects', (_req, res) => {

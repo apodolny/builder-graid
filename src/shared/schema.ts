@@ -100,6 +100,7 @@ export const ElementTypeSchema = z.enum([
   'round_table',
   'dining_chair',
   'dining_bench',
+  'custom_appliance',
 ]);
 export type ElementType = z.infer<typeof ElementTypeSchema>;
 
@@ -200,6 +201,47 @@ export const BackFaceSchema = z.object({
 });
 export type BackFace = z.infer<typeof BackFaceSchema>;
 
+export const CustomAppliancePresetSchema = z.enum([
+  'generic_box',
+  'espresso_machine',
+  'toaster_oven',
+  'stand_mixer',
+  'builtin_coffee',
+  'steam_oven',
+  'ice_maker',
+]);
+export type CustomAppliancePreset = z.infer<typeof CustomAppliancePresetSchema>;
+
+export const CustomApplianceFinishSchema = z.enum([
+  'stainless',
+  'matte_black',
+  'white',
+  'brass',
+  'panel_ready',
+  'custom',
+]);
+export type CustomApplianceFinish = z.infer<typeof CustomApplianceFinishSchema>;
+
+export const CustomModelSpecSchema = z.object({
+  /** URL or local /api/assets/<file> path to a .glb, .gltf, or .obj 3D mesh */
+  url: z.string().min(1).optional(),
+  /** Optional inline base64 data URI (e.g. data:model/gltf-binary;base64,...) for self-contained share exports */
+  dataUrl: z.string().min(1).optional(),
+  /** Original uploaded filename (for UI display & format inference) */
+  filename: z.string().optional(),
+  /** Explicit 3D mesh format hint */
+  format: z.enum(['glb', 'gltf', 'obj']).optional(),
+  /** Procedural 3D appliance silhouette used when no external mesh file is attached */
+  preset: CustomAppliancePresetSchema.optional(),
+  /** Body finish for procedural custom appliances */
+  finish: CustomApplianceFinishSchema.optional(),
+  /** Extra Y-axis rotation in degrees to align imported model front face to +Z */
+  rotationY: z.number().default(0),
+  /** How imported 3D mesh fits the element's W×D×H bounding box */
+  fit: z.enum(['contain', 'stretch']).default('contain'),
+});
+export type CustomModelSpec = z.infer<typeof CustomModelSpecSchema>;
+
 export const KitchenElementSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1),
@@ -244,6 +286,8 @@ export const KitchenElementSchema = z.object({
   backFace: BackFaceSchema.optional(),
   /** Optional per-element 3D material override */
   material: MaterialSpecSchema.optional(),
+  /** Optional custom 3D model (.glb/.gltf/.obj) or procedural custom appliance spec */
+  customModel: CustomModelSpecSchema.optional(),
   finish: z.string().optional(),
   notes: z.string().optional(),
   unitCost: z.number().min(0).optional(),

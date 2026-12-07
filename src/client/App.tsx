@@ -33,6 +33,11 @@ import {
   type ProjectSummary,
 } from './api';
 import { CompareView } from './components/CompareView';
+import {
+  createCustomApplianceElement,
+  CustomApplianceModal,
+  type CustomApplianceDraft,
+} from './components/CustomApplianceModal';
 import { ElevationCanvas } from './components/ElevationCanvas';
 import { ExportView } from './components/ExportView';
 import { InspectorPanel } from './components/InspectorPanel';
@@ -68,6 +73,7 @@ export const App: React.FC = () => {
   const [projectActionBusy, setProjectActionBusy] = useState(false);
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [customApplianceOpen, setCustomApplianceOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // New project form state
@@ -303,8 +309,21 @@ export const App: React.FC = () => {
       countertop: item.countertop,
       overhang: item.overhang,
       backFace: item.backFace,
+      customModel: item.customModel ? { ...item.customModel } : undefined,
       unitCost: item.defaultCost,
     };
+    mutateActiveOption((o) => ({ ...o, elements: [...o.elements, el] }));
+    setSelection({ kind: 'element', id: el.id });
+    showToast(`Added ${el.name}`);
+  };
+
+  const handleAddCustomAppliance = (draft: CustomApplianceDraft) => {
+    const el = createCustomApplianceElement(
+      draft,
+      project.room.width,
+      project.room.depth,
+      makeId
+    );
     mutateActiveOption((o) => ({ ...o, elements: [...o.elements, el] }));
     setSelection({ kind: 'element', id: el.id });
     showToast(`Added ${el.name}`);
@@ -558,6 +577,7 @@ export const App: React.FC = () => {
           <LibrarySidebar
             units={project.meta.units}
             onAddElement={handleAddElement}
+            onOpenCustomAppliance={() => setCustomApplianceOpen(true)}
             onAddDiningSet={handleAddDiningSet}
             onAddMep={handleAddMep}
             onAddOpening={handleAddOpening}
@@ -649,6 +669,7 @@ export const App: React.FC = () => {
             option={activeOption}
             selection={selection}
             onSelect={setSelection}
+            onOpenCustomAppliance={() => setCustomApplianceOpen(true)}
           />
         )}
 
@@ -1116,6 +1137,14 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      {/* Add Custom 3D Appliance Modal */}
+      {customApplianceOpen && (
+        <CustomApplianceModal
+          units={project.meta.units}
+          onClose={() => setCustomApplianceOpen(false)}
+          onAdd={handleAddCustomAppliance}
+        />
       )}
     </div>
   );

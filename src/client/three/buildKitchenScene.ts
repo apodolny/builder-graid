@@ -11,6 +11,7 @@ import {
   resolveElementFaceConfig,
 } from '@shared/geometry';
 import type {
+  CustomModelSpec,
   DesignOption,
   DoorStyle,
   KitchenElement,
@@ -42,12 +43,23 @@ export interface ObstacleBox2D {
   maxZ: number;
 }
 
+export interface CustomModelSlot {
+  elementId: string;
+  group: THREE.Group;
+  placeholder: THREE.Group;
+  spec: CustomModelSpec;
+  widthFt: number;
+  heightFt: number;
+  depthFt: number;
+}
+
 export interface BuiltKitchenScene {
   root: THREE.Group;
   cutawayWalls: CutawayWallRef[];
   ceilingGroup: THREE.Group;
   mepLightingGroup: THREE.Group;
   selectableMeshes: THREE.Object3D[];
+  customModelSlots: CustomModelSlot[];
   ambientLight: THREE.AmbientLight;
   hemiLight: THREE.HemisphereLight;
   sunLight: THREE.DirectionalLight;
@@ -1248,6 +1260,314 @@ function addCabinetFaceDetails(
   }
 }
 
+function resolveCustomApplianceFinishMat(
+  el: KitchenElement,
+  bank: MaterialBank,
+  resolveMat: (defaultMat: THREE.MeshStandardMaterial, fallbackSpec: FullMaterialSpec) => THREE.MeshStandardMaterial,
+  style: RenderStyle3D
+): THREE.MeshStandardMaterial {
+  if (el.material) {
+    return resolveMat(bank.stainless, {
+      color: '#cfd5dc',
+      secondaryColor: '#9aa3ad',
+      pattern: 'solid',
+      metalness: 0.72,
+      roughness: 0.3,
+      tileScale: 1,
+    });
+  }
+  if (style === 'clay') return bank.stainless;
+  const finish = el.customModel?.finish ?? 'stainless';
+  if (finish === 'panel_ready') return bank.baseCabinet;
+  if (finish === 'matte_black') {
+    const m = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.52, metalness: 0.35 });
+    bank.materials.push(m);
+    return m;
+  }
+  if (finish === 'white') {
+    const m = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.25, metalness: 0.08 });
+    bank.materials.push(m);
+    return m;
+  }
+  if (finish === 'brass') {
+    const m = new THREE.MeshStandardMaterial({ color: 0xc9a259, roughness: 0.3, metalness: 0.84 });
+    bank.materials.push(m);
+    return m;
+  }
+  return bank.stainless;
+}
+
+function buildCustomAppliance3D(
+  group: THREE.Group,
+  el: KitchenElement,
+  w: number,
+  h: number,
+  d: number,
+  bodyMat: THREE.MeshStandardMaterial,
+  bank: MaterialBank,
+  addEdges: boolean
+): void {
+  const preset = el.customModel?.preset ?? 'generic_box';
+
+  if (preset === 'espresso_machine') {
+    // Stepped espresso machine: rear boiler housing, drip tray with grate, chrome grouphead,
+    // angled portafilter handle, steam wand & top cup-warming rail
+    const trayH = Math.min(h * 0.16, 0.18);
+    const backD = d * 0.64;
+    const base = makeBox(w * 0.96, trayH, d * 0.96, bodyMat, bank.edgeLine, addEdges);
+    base.position.set(0, trayH / 2, 0);
+    group.add(base);
+
+    // Dark slotted drip grate at front
+    const grate = makeBox(w * 0.84, 0.025, d * 0.34, bank.darkGlass, bank.edgeLine, false, false);
+    grate.position.set(0, trayH + 0.012, d * 0.28);
+    group.add(grate);
+
+    // Tall rear boiler tower
+    const towerH = Math.max(0.2, h - trayH - 0.06);
+    const tower = makeBox(w * 0.94, towerH, backD, bodyMat, bank.edgeLine, addEdges);
+    tower.position.set(0, trayH + towerH / 2, -d / 2 + backD / 2 + 0.02);
+    group.add(tower);
+
+    // Upper brow overhang housing the brew group
+    const browH = towerH * 0.34;
+    const browD = d * 0.34;
+    const brow = makeBox(w * 0.92, browH, browD, bodyMat, bank.edgeLine, addEdges);
+    brow.position.set(0, trayH + towerH - browH / 2, -d / 2 + backD + browD / 2);
+    group.add(brow);
+
+    // Chrome grouphead cylinder
+    const ghR = Math.min(w * 0.18, 0.14);
+    const ghH = Math.min(h * 0.14, 0.14);
+    const grouphead = new THREE.Mesh(
+      new THREE.CylinderGeometry(ghR, ghR * 0.92, ghH, 16),
+      bank.stainless
+    );
+    grouphead.position.set(0, trayH + towerH - browH - ghH / 2 + 0.02, d * 0.18);
+    grouphead.castShadow = true;
+    group.add(grouphead);
+
+    // Portafilter handle extending forward
+    const handleLen = Math.min(d * 0.42, 0.42);
+    const pfHandle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.036, handleLen, 10),
+      bank.stoolLeg
+    );
+    pfHandle.rotation.x = Math.PI / 2;
+    pfHandle.position.set(0, trayH + towerH - browH - ghH + 0.02, d * 0.18 + handleLen / 2 + ghR * 0.6);
+    group.add(pfHandle);
+
+    // Steam wand cylinder on left side
+    const wandLen = towerH * 0.48;
+    const wand = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, wandLen, 8), bank.stainless);
+    wand.position.set(-w * 0.3, trayH + towerH - browH - wandLen / 2 + 0.03, d * 0.16);
+    wand.rotation.z = 0.14;
+    group.add(wand);
+
+    // Pressure gauge on front brow
+    const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.02, 14), bank.darkGlass);
+    gauge.rotation.x = Math.PI / 2;
+    gauge.position.set(w * 0.22, trayH + towerH - browH * 0.48, -d / 2 + backD + browD + 0.01);
+    group.add(gauge);
+
+    // Top cup-warming rail
+    const railY = h - 0.03;
+    const railBack = makeBox(w * 0.86, 0.02, 0.02, bank.stainless, bank.edgeLine, false, false);
+    railBack.position.set(0, railY, -d / 2 + 0.06);
+    group.add(railBack);
+    for (const sx of [-1, 1]) {
+      const railSide = makeBox(0.02, 0.02, backD * 0.8, bank.stainless, bank.edgeLine, false, false);
+      railSide.position.set(sx * w * 0.42, railY, -d / 2 + backD * 0.46);
+      group.add(railSide);
+    }
+    return;
+  }
+
+  if (preset === 'stand_mixer') {
+    // Classic tilt-head stand mixer: sculpted foot base, upright neck, overhanging motor head,
+    // stainless mixing bowl & vertical whisk shaft
+    const footH = Math.min(h * 0.12, 0.12);
+    const foot = makeBox(w * 0.72, footH, d * 0.9, bodyMat, bank.edgeLine, addEdges);
+    foot.position.set(0, footH / 2, 0);
+    group.add(foot);
+
+    // Upright neck pillar at rear
+    const neckW = w * 0.34;
+    const neckD = d * 0.3;
+    const neckH = h * 0.62;
+    const neck = makeBox(neckW, neckH, neckD, bodyMat, bank.edgeLine, addEdges);
+    neck.position.set(0, footH + neckH / 2, -d * 0.28);
+    group.add(neck);
+
+    // Overhanging rounded motor head
+    const headH = h * 0.28;
+    const head = makeBox(w * 0.42, headH, d * 0.84, bodyMat, bank.edgeLine, addEdges);
+    head.position.set(0, h - headH / 2, -d * 0.02);
+    group.add(head);
+
+    // Front attachment hub cap
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(headH * 0.34, headH * 0.34, 0.05, 14),
+      bank.stainless
+    );
+    hub.rotation.x = Math.PI / 2;
+    hub.position.set(0, h - headH * 0.48, d * 0.42);
+    group.add(hub);
+
+    // Stainless mixing bowl seated on front foot
+    const bowlTopR = Math.min(w * 0.4, d * 0.3);
+    const bowlBotR = bowlTopR * 0.68;
+    const bowlH = h * 0.48;
+    const bowl = new THREE.Mesh(
+      new THREE.CylinderGeometry(bowlTopR, bowlBotR, bowlH, 22),
+      bank.stainless
+    );
+    bowl.position.set(0, footH + bowlH / 2, d * 0.14);
+    bowl.castShadow = true;
+    bowl.receiveShadow = true;
+    group.add(bowl);
+
+    // Vertical beater shaft descending into bowl
+    const shaftH = Math.max(0.08, h - headH - (footH + bowlH * 0.55));
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, shaftH, 8), bank.stainless);
+    shaft.position.set(0, h - headH - shaftH / 2, d * 0.14);
+    group.add(shaft);
+    return;
+  }
+
+  if (preset === 'toaster_oven') {
+    // Compact horizontal toaster/air-fryer oven: rubber feet, housing, glass door, pull bar & dials
+    const footH = 0.04;
+    const bodyH = Math.max(0.15, h - footH);
+    const body = makeBox(w, bodyH, d, bodyMat, bank.edgeLine, addEdges);
+    body.position.set(0, footH + bodyH / 2, 0);
+    group.add(body);
+
+    // Four small corner feet
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const f = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, footH, 8), bank.stoolLeg);
+      f.position.set(sx * (w * 0.42), footH / 2, sz * (d * 0.4));
+      group.add(f);
+    }
+
+    // Left glass door window (~72% width)
+    const winW = w * 0.68;
+    const winH = bodyH * 0.74;
+    const win = makeBox(winW, winH, 0.04, bank.darkGlass, bank.edgeLine, false, false);
+    win.position.set(-w * 0.11, footH + bodyH * 0.48, d / 2 + 0.02);
+    group.add(win);
+
+    // Door pull handle above window
+    const handle = makeBox(winW * 0.88, 0.035, 0.06, bank.stainless, bank.edgeLine, false, false);
+    handle.position.set(-w * 0.11, footH + bodyH * 0.88, d / 2 + 0.055);
+    group.add(handle);
+
+    // Right control panel with 3 dials
+    const ctrlX = w * 0.36;
+    for (let i = 0; i < 3; i++) {
+      const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.04, 12), bank.hardware);
+      dial.rotation.x = Math.PI / 2;
+      dial.position.set(ctrlX, footH + bodyH * (0.72 - i * 0.24), d / 2 + 0.02);
+      group.add(dial);
+    }
+    return;
+  }
+
+  if (preset === 'builtin_coffee') {
+    // Flush built-in espresso/coffee system: trim bezel, dark glass face, recessed illuminated alcove & twin spouts
+    const carcass = makeBox(w, h, d, bodyMat, bank.edgeLine, addEdges);
+    carcass.position.set(0, h / 2, 0);
+    group.add(carcass);
+
+    const glassPanel = makeBox(w * 0.92, h * 0.88, 0.05, bank.darkGlass, bank.edgeLine, false, false);
+    glassPanel.position.set(0, h * 0.5, d / 2 + 0.025);
+    group.add(glassPanel);
+
+    // Recessed spout alcove frame
+    const alcove = makeBox(w * 0.46, h * 0.42, 0.06, bodyMat, bank.edgeLine, false, false);
+    alcove.position.set(0, h * 0.34, d / 2 + 0.04);
+    group.add(alcove);
+
+    // Stainless drip tray lip at base of alcove
+    const drip = makeBox(w * 0.44, 0.04, 0.1, bank.stainless, bank.edgeLine, false, false);
+    drip.position.set(0, h * 0.14, d / 2 + 0.07);
+    group.add(drip);
+
+    // Twin chrome nozzles
+    for (const sx of [-0.04, 0.04]) {
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.012, 0.09, 8), bank.stainless);
+      nozzle.position.set(sx, h * 0.48, d / 2 + 0.07);
+      group.add(nozzle);
+    }
+
+    // Top control display bar
+    const screen = makeBox(w * 0.42, h * 0.1, 0.02, bank.lightGlow, bank.edgeLine, false, false);
+    screen.position.set(0, h * 0.76, d / 2 + 0.055);
+    group.add(screen);
+    return;
+  }
+
+  if (preset === 'steam_oven') {
+    // Built-in steam / speed oven: sleek bezel, tinted glass window, top control bar & horizontal pull
+    const carcass = makeBox(w, h, d, bodyMat, bank.edgeLine, addEdges);
+    carcass.position.set(0, h / 2, 0);
+    group.add(carcass);
+
+    const glass = makeBox(w * 0.88, h * 0.64, 0.05, bank.darkGlass, bank.edgeLine, false, false);
+    glass.position.set(0, h * 0.42, d / 2 + 0.025);
+    group.add(glass);
+
+    const ctrlBand = makeBox(w * 0.88, h * 0.16, 0.04, bank.darkGlass, bank.edgeLine, false, false);
+    ctrlBand.position.set(0, h * 0.85, d / 2 + 0.02);
+    group.add(ctrlBand);
+
+    const handle = makeBox(w * 0.78, 0.045, 0.09, bank.stainless, bank.edgeLine, false, false);
+    handle.position.set(0, h * 0.71, d / 2 + 0.075);
+    group.add(handle);
+    return;
+  }
+
+  if (preset === 'ice_maker') {
+    // Under-counter nugget/clear ice maker: toe-kick (if floor), stainless door, vertical bar pull & base vent
+    const toeH = el.elevation === 0 && h >= 1.2 ? 4 * IN_TO_FT : 0;
+    const boxH = Math.max(0.2, h - toeH);
+    if (toeH > 0) {
+      const tk = makeBox(w - 0.04, toeH, Math.max(0.2, d - 3 * IN_TO_FT), bank.toeKick, bank.edgeLine, addEdges, false);
+      tk.position.set(0, toeH / 2, -1.5 * IN_TO_FT);
+      group.add(tk);
+      // Base ventilation louver grille
+      const vent = makeBox(w * 0.86, toeH * 0.65, 0.04, bank.darkGlass, bank.edgeLine, false, false);
+      vent.position.set(0, toeH * 0.52, d / 2 - 0.04);
+      group.add(vent);
+    }
+    const body = makeBox(w, boxH, d, bodyMat, bank.edgeLine, addEdges);
+    body.position.set(0, toeH + boxH / 2, 0);
+    group.add(body);
+
+    const door = makeBox(w * 0.94, boxH * 0.92, 0.06, bodyMat, bank.edgeLine, addEdges, false);
+    door.position.set(0, toeH + boxH / 2, d / 2 + 0.03);
+    group.add(door);
+
+    const pull = makeBox(0.04, boxH * 0.56, 0.08, bank.hardware, bank.edgeLine, false, false);
+    pull.position.set(-w * 0.36, toeH + boxH * 0.54, d / 2 + 0.085);
+    group.add(pull);
+    return;
+  }
+
+  // Default: 'generic_box' — clean architectural custom appliance housing with front bezel & accent strip
+  const body = makeBox(w, h, d, bodyMat, bank.edgeLine, addEdges);
+  body.position.set(0, h / 2, 0);
+  group.add(body);
+
+  const frontBezel = makeBox(w * 0.9, h * 0.86, 0.04, bodyMat, bank.edgeLine, addEdges, false);
+  frontBezel.position.set(0, h / 2, d / 2 + 0.02);
+  group.add(frontBezel);
+
+  const accent = makeBox(w * 0.72, Math.min(0.045, h * 0.08), 0.055, bank.hardware, bank.edgeLine, false, false);
+  accent.position.set(0, h * 0.78, d / 2 + 0.045);
+  group.add(accent);
+}
+
 // ==================== ELEMENT 3D BUILDER ====================
 
 function buildElement3D(
@@ -1255,7 +1575,9 @@ function buildElement3D(
   option: DesignOption,
   bank: MaterialBank,
   addEdges: boolean,
-  isSelected: boolean
+  isSelected: boolean,
+  style: RenderStyle3D,
+  customModelSlots: CustomModelSlot[]
 ): THREE.Group {
   const group = new THREE.Group();
   const fp = getElementFootprint(el);
@@ -1275,6 +1597,26 @@ function buildElement3D(
     el.material ? bank.makeCustomMaterial(el.material, fallbackSpec) : defaultMat;
 
   const finalize = () => {
+    // If an external .glb/.gltf/.obj model is attached, wrap synchronous procedural geometry
+    // in a placeholder group so Kitchen3DView can swap in the async loaded mesh seamlessly!
+    if (el.customModel && (el.customModel.url || el.customModel.dataUrl)) {
+      const placeholder = new THREE.Group();
+      placeholder.name = `placeholder-${el.id}`;
+      while (group.children.length > 0) {
+        placeholder.add(group.children[0]);
+      }
+      group.add(placeholder);
+      customModelSlots.push({
+        elementId: el.id,
+        group,
+        placeholder,
+        spec: el.customModel,
+        widthFt: w,
+        heightFt: h,
+        depthFt: d,
+      });
+    }
+
     group.traverse((obj) => {
       obj.userData.elementId = el.id;
     });
@@ -1290,6 +1632,13 @@ function buildElement3D(
     }
     return group;
   };
+
+  // 0. Custom 3D Appliance (procedural archetypes or external .glb/.gltf/.obj mesh)
+  if (el.type === 'custom_appliance') {
+    const bodyMat = resolveCustomApplianceFinishMat(el, bank, resolveMat, style);
+    buildCustomAppliance3D(group, el, w, h, d, bodyMat, bank, addEdges);
+    return finalize();
+  }
 
   // 1. Countertop-Only Slab (ZERO cabinet carcass, ZERO toe-kick — optional waterfall legs!)
   if (isCountertopOnlyElement(el)) {
@@ -2124,6 +2473,7 @@ export function buildKitchenScene(
   // 5. Cabinets, Islands, Countertops, Shelves, Appliances & Stools
   const obstacles: ObstacleBox2D[] = [];
   const selectableMeshes: THREE.Object3D[] = [];
+  const customModelSlots: CustomModelSlot[] = [];
 
   for (const el of option.elements) {
     const elGroup = buildElement3D(
@@ -2131,7 +2481,9 @@ export function buildKitchenScene(
       option,
       bank,
       addEdges,
-      Boolean(selectedElementId && selectedElementId === el.id)
+      Boolean(selectedElementId && selectedElementId === el.id),
+      style,
+      customModelSlots
     );
     root.add(elGroup);
     selectableMeshes.push(elGroup);
@@ -2259,11 +2611,26 @@ export function buildKitchenScene(
   root.add(sunLight.target);
 
   const dispose = () => {
+    const bankMatSet = new Set<THREE.Material>(bank.materials);
+    const bankTexSet = new Set<THREE.Texture>(bank.textures);
+    const extraMats = new Set<THREE.Material>();
+    const extraTex = new Set<THREE.Texture>();
     root.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
         obj.geometry.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+        for (const m of mats) {
+          if (!bankMatSet.has(m)) extraMats.add(m);
+        }
       }
     });
+    extraMats.forEach((m) => {
+      for (const val of Object.values(m)) {
+        if (val instanceof THREE.Texture && !bankTexSet.has(val)) extraTex.add(val);
+      }
+      m.dispose();
+    });
+    extraTex.forEach((t) => t.dispose());
     bank.textures.forEach((t) => t.dispose());
     bank.materials.forEach((m) => m.dispose());
   };
@@ -2274,6 +2641,7 @@ export function buildKitchenScene(
     ceilingGroup,
     mepLightingGroup,
     selectableMeshes,
+    customModelSlots,
     ambientLight,
     hemiLight,
     sunLight,

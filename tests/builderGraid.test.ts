@@ -458,6 +458,35 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       })
     );
     expect(matRes.finishPalette.materials.upperCabinets.pattern).toBe('wood_oak');
+
+    // 3e. Add a custom 3D appliance via dedicated MCP add_custom_appliance tool
+    const customApplRes = parseText(
+      await registry.callTool('add_custom_appliance', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        code: 'ESPR',
+        name: 'La Marzocco Linea Micra',
+        purpose: 'Morning Espresso Bar',
+        x: '24"',
+        y: '4"',
+        width: '12"',
+        depth: '15"',
+        height: '14"',
+        elevation: '36"',
+        preset: 'espresso_machine',
+        finish: 'matte_black',
+        modelUrl: '/api/assets/espresso.glb',
+        modelRotationY: 90,
+        modelFit: 'contain',
+        unitCost: 3900,
+      })
+    );
+    expect(customApplRes.added.type).toBe('custom_appliance');
+    expect(customApplRes.added.elevation).toBe(36);
+    expect(customApplRes.added.customModel.preset).toBe('espresso_machine');
+    expect(customApplRes.added.customModel.finish).toBe('matte_black');
+    expect(customApplRes.added.customModel.url).toBe('/api/assets/espresso.glb');
+    expect(customApplRes.added.customModel.rotationY).toBe(90);
     expect(matRes.finishPalette.materials.floor.pattern).toBe('floor_herringbone');
     expect(matRes.finishPalette.materials.backsplash.pattern).toBe('tile_square');
 
@@ -695,7 +724,24 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       expect(rawBody).toContain('compare_options');
       expect(rawBody).toContain('auto_generate_mep');
       expect(rawBody).toContain('add_dining_set');
+      expect(rawBody).toContain('add_custom_appliance');
       expect(rawBody).toContain('set_ui_view');
+
+      // Test 3D model asset upload & retrieval (/api/assets/upload -> /api/assets/:filename)
+      const sampleObj = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
+      const uploadRes = await fetch(`${baseUrl}/api/assets/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: 'Test Espresso.obj',
+          base64: Buffer.from(sampleObj, 'utf8').toString('base64'),
+        }),
+      }).then((r) => r.json());
+      expect(uploadRes.format).toBe('obj');
+      expect(uploadRes.url).toMatch(/^\/api\/assets\/test-espresso-[a-z0-9]+\.obj$/);
+      const fetchedAsset = await fetch(`${baseUrl}${uploadRes.url}`);
+      expect(fetchedAsset.ok).toBe(true);
+      expect(await fetchedAsset.text()).toBe(sampleObj);
 
       // Test REST create, PATCH rename, and DELETE project
       const createdProj = await fetch(`${baseUrl}/api/projects`, {

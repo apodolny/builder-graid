@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Armchair,
+  Box,
   DoorOpen,
   Flame,
   LayoutGrid,
@@ -16,6 +17,7 @@ import { formatShortDim } from '@shared/units';
 interface LibrarySidebarProps {
   units: UnitSystem;
   onAddElement: (item: CatalogItem) => void;
+  onOpenCustomAppliance?: () => void;
   onAddDiningSet?: (preset: 'rect_4' | 'rect_6' | 'round_4') => void;
   onAddMep: (item: MepCatalogItem) => void;
   onAddOpening: (type: OpeningType) => void;
@@ -27,6 +29,7 @@ type PaletteTab = 'cabinets' | 'appliances' | 'dining' | 'openings' | 'mep';
 export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   units,
   onAddElement,
+  onOpenCustomAppliance,
   onAddDiningSet,
   onAddMep,
   onAddOpening,
@@ -138,30 +141,42 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
             </button>
           ))}
 
-        {tab === 'appliances' &&
-          applianceItems.map((item) => (
-            <button
-              key={item.key}
-              onClick={() => onAddElement(item)}
-              className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/90 hover:border-sky-500/40 transition group"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono-arch text-[11px] font-bold text-sky-300 bg-sky-500/10 px-1.5 py-0.5 rounded">
-                  {item.code}
-                </span>
-                <span className="font-mono-arch text-[10px] text-slate-400">
-                  {formatShortDim(item.width, units)} × {formatShortDim(item.depth, units)}
-                </span>
-              </div>
-              <div className="mt-1 text-xs font-medium text-slate-200 flex items-center justify-between">
-                <span className="truncate">{item.name}</span>
-                <Plus className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400 shrink-0" />
-              </div>
-              <div className="text-[10px] text-slate-500 truncate mt-0.5">
-                Est. ${item.defaultCost.toLocaleString()}
-              </div>
-            </button>
-          ))}
+        {tab === 'appliances' && (
+          <>
+            {onOpenCustomAppliance && (
+              <button
+                onClick={onOpenCustomAppliance}
+                className="w-full mb-2 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-indigo-200 text-xs font-semibold transition"
+              >
+                <Box className="w-3.5 h-3.5" />
+                Add Custom 3D Appliance
+              </button>
+            )}
+            {applianceItems.map((item) => (
+              <button
+                key={item.key}
+                onClick={() => onAddElement(item)}
+                className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/90 hover:border-sky-500/40 transition group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-arch text-[11px] font-bold text-sky-300 bg-sky-500/10 px-1.5 py-0.5 rounded">
+                    {item.code}
+                  </span>
+                  <span className="font-mono-arch text-[10px] text-slate-400">
+                    {formatShortDim(item.width, units)} × {formatShortDim(item.depth, units)}
+                  </span>
+                </div>
+                <div className="mt-1 text-xs font-medium text-slate-200 flex items-center justify-between">
+                  <span className="truncate">{item.name}</span>
+                  <Plus className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400 shrink-0" />
+                </div>
+                <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                  Est. ${item.defaultCost.toLocaleString()}
+                </div>
+              </button>
+            ))}
+          </>
+        )}
 
         {tab === 'dining' && (
           <div className="space-y-2">

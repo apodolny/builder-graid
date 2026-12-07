@@ -81,6 +81,8 @@ function getUtilityRequirement(type: string): string {
       return '120V/15A Dedicated Receptacle';
     case 'sink':
       return '1/2" H/C Supply + 2" Sanitary Drain';
+    case 'custom_appliance':
+      return '120V/15-20A or per manufacturer spec';
     default:
       return 'Standard';
   }

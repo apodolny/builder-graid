@@ -132,6 +132,40 @@ export async function apiAutoGenerateMep(
   return res.json();
 }
 
+export interface UploadedModelAsset {
+  url: string;
+  filename: string;
+  storedName: string;
+  format: 'glb' | 'gltf' | 'obj';
+  sizeBytes: number;
+  dataUrl?: string;
+}
+
+export async function apiUploadModelAsset(file: File): Promise<UploadedModelAsset> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Failed to read 3D model file'));
+    reader.readAsDataURL(file);
+  });
+
+  const res = await fetch('/api/assets/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename: file.name, base64: dataUrl }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: '3D model upload failed' }));
+    throw new Error(err.error || '3D model upload failed');
+  }
+  const uploaded = (await res.json()) as UploadedModelAsset;
+  // Embed small models (<= 350 KB) inline as dataUrl too so standalone HTML/Gist shares stay self-contained
+  if (file.size <= 350 * 1024) {
+    uploaded.dataUrl = dataUrl;
+  }
+  return uploaded;
+}
+
 export function useBuilderGraidWs(handlers: {
   onProjectUpdated: (project: Project, source: string, toast?: string) => void;
   onProjectDeleted: (projectId: string) => void;
