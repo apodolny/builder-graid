@@ -450,7 +450,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     const camera = new THREE.PerspectiveCamera(
       48,
       (container.clientWidth || 800) / Math.max(1, container.clientHeight || 600),
-      0.15,
+      0.35,
       140
     );
     cameraRef.current = camera;

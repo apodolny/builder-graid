@@ -19,6 +19,143 @@ export function detectModelFormat(spec: CustomModelSpec): 'glb' | 'gltf' | 'obj'
 }
 
 /**
+ * Detect closed (watertight) triangle meshes whose face winding was authored inside-out
+ * (negative signed volume in world space) and flip their triangle indices + normals outward.
+ * Prevents missing outer faces and severe Z-fighting against adjacent cabinets/walls.
+ */
+export function fixInvertedClosedMeshes(root: THREE.Object3D): number {
+  root.updateMatrixWorld(true);
+  let fixedCount = 0;
+
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const cross = new THREE.Vector3();
+
+  const quantizeKey = (x: number, y: number, z: number): string =>
+    `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const geom = obj.geometry;
+    if (!(geom instanceof THREE.BufferGeometry)) return;
+    const pos = geom.getAttribute('position');
+    if (!pos || pos.count < 4) return;
+
+    const index = geom.getIndex();
+    const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+    if (triCount < 4) return;
+
+    const edgeCounts = new Map<string, number>();
+    let vol6 = 0;
+    let nonDegenerate = 0;
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = index ? index.getX(t * 3) : t * 3;
+      const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+
+      v0.fromBufferAttribute(pos, i0);
+      v1.fromBufferAttribute(pos, i1);
+      v2.fromBufferAttribute(pos, i2);
+
+      const k0 = quantizeKey(v0.x, v0.y, v0.z);
+      const k1 = quantizeKey(v1.x, v1.y, v1.z);
+      const k2 = quantizeKey(v2.x, v2.y, v2.z);
+      if (k0 === k1 || k1 === k2 || k2 === k0) continue;
+      nonDegenerate++;
+
+      // Accumulate 6x signed volume: v0 · (v1 × v2)
+      cross.crossVectors(v1, v2);
+      vol6 += v0.dot(cross);
+
+      for (const [ka, kb] of [
+        [k0, k1],
+        [k1, k2],
+        [k2, k0],
+      ]) {
+        const edgeKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+        edgeCounts.set(edgeKey, (edgeCounts.get(edgeKey) ?? 0) + 1);
+      }
+    }
+
+    if (nonDegenerate < 4) return;
+
+    // A watertight closed shell has every edge shared by an even number of triangles (usually 2)
+    let openEdges = 0;
+    for (const count of edgeCounts.values()) {
+      if (count % 2 !== 0) openEdges++;
+    }
+    if (openEdges > 0) return;
+
+    const worldDet = obj.matrixWorld.determinant();
+    const effectiveVol = vol6 * (worldDet < 0 ? -1 : 1);
+    if (effectiveVol >= -1e-5) return;
+
+    // Flip triangle winding so front faces point outward
+    if (index) {
+      for (let t = 0; t < triCount; t++) {
+        const a = index.getX(t * 3 + 1);
+        const b = index.getX(t * 3 + 2);
+        index.setX(t * 3 + 1, b);
+        index.setX(t * 3 + 2, a);
+      }
+      index.needsUpdate = true;
+    } else {
+      for (const attr of Object.values(geom.attributes)) {
+        if (!(attr instanceof THREE.BufferAttribute)) continue;
+        const itemSize = attr.itemSize;
+        for (let t = 0; t < triCount; t++) {
+          const i1 = t * 3 + 1;
+          const i2 = t * 3 + 2;
+          for (let c = 0; c < itemSize; c++) {
+            const tmp = attr.array[i1 * itemSize + c];
+            attr.array[i1 * itemSize + c] = attr.array[i2 * itemSize + c];
+            attr.array[i2 * itemSize + c] = tmp;
+          }
+        }
+        attr.needsUpdate = true;
+      }
+    }
+
+    // Flip vertex normals if they currently oppose the newly outward-facing triangles
+    const normAttr = geom.getAttribute('normal');
+    if (normAttr) {
+      let alignmentSum = 0;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = index ? index.getX(t * 3) : t * 3;
+        const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+        v0.fromBufferAttribute(pos, i0);
+        v1.fromBufferAttribute(pos, i1);
+        v2.fromBufferAttribute(pos, i2);
+        e1.subVectors(v1, v0);
+        e2.subVectors(v2, v0);
+        cross.crossVectors(e1, e2);
+        alignmentSum +=
+          cross.x * normAttr.getX(i0) +
+          cross.y * normAttr.getY(i0) +
+          cross.z * normAttr.getZ(i0);
+      }
+      if (alignmentSum < 0) {
+        for (let i = 0; i < normAttr.count; i++) {
+          normAttr.setXYZ(i, -normAttr.getX(i), -normAttr.getY(i), -normAttr.getZ(i));
+        }
+        normAttr.needsUpdate = true;
+      }
+    }
+
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
+    fixedCount++;
+  });
+
+  return fixedCount;
+}
+
+/**
  * Pure, Node-safe helper that centers an arbitrary loaded 3D Object3D on X/Z,
  * places its lowest point cleanly at y = 0, applies optional Y rotation (CW degrees),
  * and scales it to fit the target element bounding box (widthFt x heightFt x depthFt).
@@ -34,6 +171,9 @@ export function normalizeAndFitModel(
   const safeW = Math.max(0.05, targetW);
   const safeH = Math.max(0.05, targetH);
   const safeD = Math.max(0.05, targetD);
+
+  // Repair inside-out closed meshes before measuring/displaying so outer faces aren't culled
+  fixInvertedClosedMeshes(rawRoot);
 
   const rotWrap = new THREE.Group();
   rotWrap.rotation.y = -(rotationYDeg * Math.PI) / 180;

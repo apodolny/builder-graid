@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildKitchenScene, IN_TO_FT } from '../src/client/three/buildKitchenScene';
-import { detectModelFormat, normalizeAndFitModel } from '../src/client/three/customModelLoader';
+import {
+  detectModelFormat,
+  fixInvertedClosedMeshes,
+  normalizeAndFitModel,
+} from '../src/client/three/customModelLoader';
 import {
   clampEyeHeightIn,
   collidesWithObstacles,
@@ -503,5 +507,50 @@ describe('Custom 3D appliances & external mesh fitting', () => {
     expect(Math.hypot(diag.strafe, diag.forward)).toBeCloseTo(1, 4);
     expect(diag.strafe).toBeGreaterThan(0);
     expect(diag.forward).toBeLessThan(0);
+  });
+
+  it('repairs inside-out closed 3D meshes (inverted winding + normals) without touching open planes or valid solids', () => {
+    // 1. Build a valid BoxGeometry, then intentionally invert all triangle indices & normals
+    const invertedGeo = new THREE.BoxGeometry(2, 1, 1);
+    const idx = invertedGeo.getIndex()!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const b = idx.getX(i + 1);
+      const c = idx.getX(i + 2);
+      idx.setX(i + 1, c);
+      idx.setX(i + 2, b);
+    }
+    const norm = invertedGeo.getAttribute('normal');
+    for (let i = 0; i < norm.count; i++) {
+      norm.setXYZ(i, -norm.getX(i), -norm.getY(i), -norm.getZ(i));
+    }
+    const invertedMesh = new THREE.Mesh(invertedGeo, new THREE.MeshStandardMaterial());
+
+    // 2. Valid outward box + open plane should remain untouched
+    const validMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+    const openPlane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshStandardMaterial());
+
+    const group = new THREE.Group();
+    group.add(invertedMesh, validMesh, openPlane);
+
+    const fixed = fixInvertedClosedMeshes(group);
+    expect(fixed).toBe(1);
+
+    // Verify the repaired mesh now has positive signed volume and outward-aligned normals
+    const pos = invertedGeo.getAttribute('position');
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const v2 = new THREE.Vector3();
+    const cross = new THREE.Vector3();
+    let vol6 = 0;
+    for (let i = 0; i < idx.count; i += 3) {
+      v0.fromBufferAttribute(pos, idx.getX(i));
+      v1.fromBufferAttribute(pos, idx.getX(i + 1));
+      v2.fromBufferAttribute(pos, idx.getX(i + 2));
+      cross.crossVectors(v1, v2);
+      vol6 += v0.dot(cross);
+    }
+    expect(vol6 / 6).toBeCloseTo(2, 4);
+    // Running again should be a no-op
+    expect(fixInvertedClosedMeshes(group)).toBe(0);
   });
 });
