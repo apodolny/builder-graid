@@ -1,0 +1,46 @@
+src/client/App.tsx
+  h_055fcae68c5c72 36-40,76,312,320-331,580,672,1141-1148
+src/client/api.ts
+  h_055fcae68c5c72 135-168
+src/client/components/CustomApplianceModal.tsx
+  h_055fcae68c5c72 1-608
+src/client/components/ElevationCanvas.tsx
+  h_055fcae68c5c72 456-540
+src/client/components/InspectorPanel.tsx
+  h_055fcae68c5c72 1-2,5-7,21,194-196,576-773
+src/client/components/Kitchen3DView.tsx
+  h_055fcae68c5c72 29-33,55,66,705-737,750-753,908-917
+src/client/components/LibrarySidebar.tsx
+  h_055fcae68c5c72 4,20,32,144-179
+src/client/components/PlanCanvas.tsx
+  h_055fcae68c5c72 523-531,550-553,783,786,788-802
+src/client/three/buildKitchenScene.ts
+  h_055fcae68c5c72 14,46-55,62,1263-1570,1578-1580,1600-1619,1636-1642,2476,2484-2486,2614-2617,2621-2629,2631,2633,2644
+src/client/three/customModelLoader.ts
+  h_055fcae68c5c72 1-218
+src/server/index.ts
+  h_055fcae68c5c72 49,92-148
+src/server/mcpTools.ts
+  h_055fcae68c5c72 20-22,661-663,725,869-938,981-983,1036-1038
+src/shared/catalog.ts
+  h_055fcae68c5c72 4,33,687-758
+src/shared/schedules.ts
+  h_055fcae68c5c72 84-85
+src/shared/schema.ts
+  h_055fcae68c5c72 103,204-244,289-290
+tests/builderGraid.test.ts
+  h_055fcae68c5c72 461-489,727,730-745
+tests/kitchen3D.test.ts
+  h_055fcae68c5c72 4,349-479
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fd4528934d1bdd55a00e86e2a6ec82fcf7230876",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
