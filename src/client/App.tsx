@@ -21,10 +21,12 @@ import { parseDimension } from '@shared/units';
 import {
   apiAutoGenerateMep,
   apiCreateProject,
+  apiDeleteProject,
   apiGetProject,
   apiImportProject,
   apiListProjects,
   apiRedo,
+  apiRenameProject,
   apiSaveProject,
   apiUndo,
   useBuilderGraidWs,
@@ -60,6 +62,10 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
 
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [renameProjectOpen, setRenameProjectOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
+  const [projectActionBusy, setProjectActionBusy] = useState(false);
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -428,6 +434,50 @@ export const App: React.FC = () => {
     showToast(`Created "${created.meta.name}"`);
   };
 
+  const handleRenameProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    setProjectActionBusy(true);
+    try {
+      const res = await apiRenameProject(project.id, trimmed);
+      setProject(res.project);
+      setCanUndo(res.canUndo);
+      setCanRedo(res.canRedo);
+      await refreshProjects();
+      setRenameProjectOpen(false);
+      showToast(`Renamed project to "${res.project.meta.name}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Rename failed');
+    } finally {
+      setProjectActionBusy(false);
+    }
+  };
+
+  const handleDeleteProject = async () => {
+    if (projects.length <= 1) {
+      showToast('Create another project before deleting the last one');
+      setDeleteProjectOpen(false);
+      return;
+    }
+    const deletedName = project.meta.name;
+    setProjectActionBusy(true);
+    try {
+      const res = await apiDeleteProject(project.id);
+      const remaining = res.projects.length > 0 ? res.projects : await refreshProjects();
+      setProjects(remaining);
+      setDeleteProjectOpen(false);
+      if (remaining[0]) {
+        await loadProject(remaining[0].id);
+      }
+      showToast(`Deleted "${deletedName}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Delete failed');
+    } finally {
+      setProjectActionBusy(false);
+    }
+  };
+
   const openPinCount = activeOption.annotations.filter((a) => a.status === 'open').length;
 
   const mcpHttpConfig = JSON.stringify(
@@ -474,6 +524,11 @@ export const App: React.FC = () => {
           showToast(`Switched project units to ${units.toUpperCase()} (saved)`);
         }}
         onNewProjectOpen={() => setNewProjectOpen(true)}
+        onRenameProjectOpen={() => {
+          setRenameValue(project.meta.name);
+          setRenameProjectOpen(true);
+        }}
+        onDeleteProjectOpen={() => setDeleteProjectOpen(true)}
         onImportJson={async (file) => {
           try {
             const text = await file.text();
@@ -886,6 +941,103 @@ export const App: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Rename Project Modal */}
+      {renameProjectOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleRenameProject}
+            className="w-full max-w-md bg-[#131820] border border-slate-700 rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-100">Rename Project</h2>
+              <button
+                type="button"
+                onClick={() => setRenameProjectOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="text-slate-400 block">Project Name</label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                placeholder="Enter project name..."
+                className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 focus:outline-none rounded-md px-2.5 py-1.5 text-slate-100"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRenameProjectOpen(false)}
+                className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={projectActionBusy || !renameValue.trim()}
+                className="px-4 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-semibold text-xs"
+              >
+                {projectActionBusy ? 'Saving...' : 'Save Name'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Project Confirmation Modal */}
+      {deleteProjectOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#131820] border border-rose-500/40 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-rose-300">Delete Project</h2>
+              <button
+                type="button"
+                onClick={() => setDeleteProjectOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs text-slate-300 leading-relaxed">
+              <p>
+                Permanently delete <strong className="text-white">{project.meta.name}</strong>?
+              </p>
+              <p className="text-slate-400">
+                This will remove <span className="font-mono-arch text-slate-300">{project.id}.bgraid.json</span>{' '}
+                and all {project.options.length} design {project.options.length === 1 ? 'option' : 'options'} from local storage. This cannot be undone.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteProjectOpen(false)}
+                className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={projectActionBusy || projects.length <= 1}
+                onClick={handleDeleteProject}
+                className="px-4 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold text-xs"
+              >
+                {projectActionBusy ? 'Deleting...' : 'Delete Project'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

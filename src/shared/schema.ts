@@ -204,6 +204,8 @@ export const KitchenElementSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1),
   name: z.string().min(1),
+  /** Functional purpose / storage zone label shown as a floating 3D tag (e.g. "Pots & Pans", "Coffee Station") */
+  purpose: z.string().optional(),
   category: ElementCategorySchema,
   type: ElementTypeSchema,
   /** Top-left X of axis-aligned footprint in floor plan (inches) */

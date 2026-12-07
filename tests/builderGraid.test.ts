@@ -319,7 +319,16 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
     expect(listRes.projects.length).toBe(1);
     const starterId = listRes.projects[0].id;
 
-    // 2. Toggle unit system & verify persistence on disk
+    // 2. Rename project via MCP and verify persistence
+    const renameRes = parseText(
+      await registry.callTool('rename_project', {
+        projectId: starterId,
+        name: 'Maple St. Remodel — Renamed',
+      })
+    );
+    expect(renameRes.name).toBe('Maple St. Remodel — Renamed');
+
+    // 2b. Toggle unit system & verify persistence on disk
     const unitRes = parseText(
       await registry.callTool('set_project_units', { projectId: starterId, units: 'metric' })
     );
@@ -346,9 +355,35 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
         x: '80"',
         y: '72"',
         rotation: 180,
+        purpose: 'Quick Reheat & Kids Snacks',
       })
     );
     expect(addRes.added.code).toBe('MWD24');
+    expect(addRes.added.purpose).toBe('Quick Reheat & Kids Snacks');
+
+    // Update cabinet purpose via MCP update_element & verify Cabinet Schedule carries it
+    const baseCab = store
+      .getProject(starterId)!
+      .options.find((o) => o.id === cloneRes.optionId)!
+      .elements.find((e) => e.category === 'base_cabinet')!;
+    const purposeUpd = parseText(
+      await registry.callTool('update_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        elementId: baseCab.id,
+        purpose: 'Pots & Pans',
+      })
+    );
+    expect(purposeUpd.updated.purpose).toBe('Pots & Pans');
+    const schedWithPurpose = parseText(
+      await registry.callTool('get_schedules', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+      })
+    );
+    expect(
+      schedWithPurpose.schedules.cabinets.find((r: { id: string }) => r.id === baseCab.id)?.purpose
+    ).toBe('Pots & Pans');
 
     // 3b. Customize island backFace independently via MCP update_element
     const projSnapshot = store.getProject(starterId)!;
@@ -655,10 +690,33 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       expect(mcpResp.ok).toBe(true);
       const rawBody = await mcpResp.text();
       expect(rawBody).toContain('list_projects');
+      expect(rawBody).toContain('rename_project');
+      expect(rawBody).toContain('delete_project');
       expect(rawBody).toContain('compare_options');
       expect(rawBody).toContain('auto_generate_mep');
       expect(rawBody).toContain('add_dining_set');
       expect(rawBody).toContain('set_ui_view');
+
+      // Test REST create, PATCH rename, and DELETE project
+      const createdProj = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Temp Kitchen' }),
+      }).then((r) => r.json());
+      expect(createdProj.meta.name).toBe('Temp Kitchen');
+
+      const renamed = await fetch(`${baseUrl}/api/projects/${createdProj.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed Temp Kitchen' }),
+      }).then((r) => r.json());
+      expect(renamed.project.meta.name).toBe('Renamed Temp Kitchen');
+
+      const delRes = await fetch(`${baseUrl}/api/projects/${createdProj.id}`, {
+        method: 'DELETE',
+      }).then((r) => r.json());
+      expect(delRes.deleted).toBe(true);
+      expect(delRes.projects.some((p: { id: string }) => p.id === createdProj.id)).toBe(false);
     } finally {
       await srv.close();
     }

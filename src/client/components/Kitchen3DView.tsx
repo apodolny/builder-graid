@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   Sun,
+  Tag,
 } from 'lucide-react';
 import { getElementFootprint } from '@shared/geometry';
 import type { DesignOption, Project } from '@shared/schema';
@@ -28,12 +29,14 @@ import {
 import {
   clampEyeHeightIn,
   collidesWithObstacles,
+  computeElementLabelAnchor3D,
   computeSeatCameraPose,
   DEFAULT_STANDING_EYE_IN,
   deriveSeatedEyeHeights,
   findSafeWalkSpot,
   MAX_EYE_HEIGHT_IN,
   MIN_EYE_HEIGHT_IN,
+  type LabelAnchor3D,
   type WalkPosture,
 } from '../three/walkthroughCamera';
 
@@ -70,6 +73,8 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   const [lightingMood, setLightingMood] = useState<LightingMood3D>('daylight');
   const [smartCutaway, setSmartCutaway] = useState<boolean>(true);
   const [showMepLights, setShowMepLights] = useState<boolean>(true);
+  const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [showEmptyLabelHint, setShowEmptyLabelHint] = useState<boolean>(false);
   const [activePreset, setActivePreset] = useState<ViewPreset>('dollhouse');
   const [posture, setPosture] = useState<WalkPosture>('stand');
   const [eyeHeightsIn, setEyeHeightsIn] = useState<Record<WalkPosture, number>>(() => ({
@@ -100,6 +105,23 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     () => option.elements.some((e) => e.category === 'furniture'),
     [option.elements]
   );
+  const labeledElements = useMemo(
+    () =>
+      option.elements
+        .filter((e) => Boolean(e.purpose && e.purpose.trim().length > 0))
+        .map((el) => ({
+          el,
+          purpose: el.purpose!.trim(),
+          anchor: computeElementLabelAnchor3D(el),
+        })),
+    [option.elements]
+  );
+
+  useEffect(() => {
+    if (labeledElements.length > 0 && showEmptyLabelHint) {
+      setShowEmptyLabelHint(false);
+    }
+  }, [labeledElements.length, showEmptyLabelHint]);
 
   // Update active posture's eye height (adjusting stand height also keeps sit/stool proportional)
   const updateEyeHeightIn = useCallback((nextIn: number, forPosture?: WalkPosture) => {
@@ -123,6 +145,13 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   smartCutawayRef.current = smartCutaway;
   const showMepLightsRef = useRef<boolean>(showMepLights);
   showMepLightsRef.current = showMepLights;
+  const showLabelsRef = useRef<boolean>(showLabels);
+  showLabelsRef.current = showLabels;
+  const labeledElementsRef = useRef<
+    Array<{ el: DesignOption['elements'][number]; purpose: string; anchor: LabelAnchor3D }>
+  >(labeledElements);
+  labeledElementsRef.current = labeledElements;
+  const labelDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -375,6 +404,19 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const k = e.key.toLowerCase();
+      if (k === 'l' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setShowLabels((prev) => {
+          const next = !prev;
+          if (next && labeledElementsRef.current.length === 0) {
+            setShowEmptyLabelHint(true);
+          } else {
+            setShowEmptyLabelHint(false);
+          }
+          return next;
+        });
+        return;
+      }
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
         keysRef.current.add(k);
         if (cameraModeRef.current === 'walk') {
@@ -462,6 +504,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     let animId = 0;
     let lastTime = performance.now();
     let hudTimer = 0;
+    const projVec = new THREE.Vector3();
 
     const animate = (now: number) => {
       animId = requestAnimationFrame(animate);
@@ -566,6 +609,48 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       }
 
       renderer.render(scene, camera);
+
+      // Project floating 3D cabinet purpose labels into crisp 2D screen coordinates
+      const labelsVisible = showLabelsRef.current;
+      const items = labeledElementsRef.current;
+      if (items.length > 0) {
+        const viewW = container.clientWidth || 800;
+        const viewH = Math.max(1, container.clientHeight || 600);
+        for (const item of items) {
+          const node = labelDomRefs.current.get(item.el.id);
+          if (!node) continue;
+          if (!labelsVisible) {
+            node.style.display = 'none';
+            continue;
+          }
+          projVec.set(item.anchor.x, item.anchor.y, item.anchor.z);
+          const dist = camera.position.distanceTo(projVec);
+          projVec.project(camera);
+
+          const inView =
+            projVec.z >= -1 &&
+            projVec.z <= 1 &&
+            projVec.x >= -1.08 &&
+            projVec.x <= 1.08 &&
+            projVec.y >= -1.08 &&
+            projVec.y <= 1.08;
+
+          if (!inView) {
+            node.style.display = 'none';
+            continue;
+          }
+
+          const sx = (projVec.x * 0.5 + 0.5) * viewW;
+          const sy = (-projVec.y * 0.5 + 0.5) * viewH;
+          const scale = Math.max(0.8, Math.min(1.04, 1.08 - dist * 0.013));
+          const opacity = dist > 26 ? Math.max(0.35, 1 - (dist - 26) * 0.04) : 0.98;
+
+          node.style.display = 'flex';
+          node.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+          node.style.opacity = opacity.toFixed(2);
+          node.style.zIndex = String(Math.max(1, Math.min(40, Math.round(40 - dist))));
+        }
+      }
     };
 
     animId = requestAnimationFrame(animate);
@@ -640,6 +725,81 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
         ref={mountRef}
         className={`w-full h-full ${cameraMode === 'walk' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
       />
+
+      {/* Floating 3D Cabinet Purpose Labels Overlay */}
+      <div className="no-print absolute inset-0 z-[5] pointer-events-none overflow-hidden">
+        {labeledElements.map(({ el, purpose }) => {
+          const isSelected = selection?.kind === 'element' && selection.id === el.id;
+          return (
+            <button
+              key={el.id}
+              type="button"
+              ref={(node) => {
+                if (node) labelDomRefs.current.set(el.id, node);
+                else labelDomRefs.current.delete(el.id);
+              }}
+              onClick={(e) => {
+                if (cameraMode !== 'orbit' || !onSelect) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              style={{ display: 'none', willChange: 'transform, opacity' }}
+              title={`${el.code} — ${el.name}: ${purpose}`}
+              className={`absolute top-0 left-0 flex-col items-center group ${
+                cameraMode === 'orbit' && onSelect ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+              }`}
+            >
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg backdrop-blur-md border shadow-xl transition-colors ${
+                  isSelected
+                    ? 'bg-amber-500/95 border-amber-200 text-slate-950'
+                    : 'bg-[#101620]/88 border-amber-400/55 text-slate-50 group-hover:border-amber-300 group-hover:bg-[#161f2e]/95'
+                }`}
+              >
+                <span
+                  className={`font-mono-arch text-[9.5px] font-bold px-1 py-0.2 rounded ${
+                    isSelected
+                      ? 'bg-slate-950/20 text-slate-950'
+                      : 'bg-amber-400/15 text-amber-300'
+                  }`}
+                >
+                  {el.code}
+                </span>
+                <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap max-w-[180px] truncate">
+                  {purpose}
+                </span>
+              </div>
+              <span
+                className={`w-px h-3 ${isSelected ? 'bg-amber-300' : 'bg-amber-400/75'}`}
+              />
+              <span
+                className={`w-2 h-2 rounded-full ring-2 ring-[#101620]/85 ${
+                  isSelected ? 'bg-amber-200' : 'bg-amber-400'
+                }`}
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Helpful notice when user clicks Labels on an option with no purposes assigned yet */}
+      {showLabels && showEmptyLabelHint && labeledElements.length === 0 && (
+        <div className="no-print absolute top-16 right-3 z-10 max-w-xs flex items-center gap-2 bg-[#131820]/95 backdrop-blur border border-amber-500/45 rounded-lg px-3 py-2 shadow-xl text-[11px] text-slate-200">
+          <Tag className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>
+            No cabinet purposes set yet. Select any cabinet and enter a{' '}
+            <strong className="text-amber-300">Purpose</strong> in the Inspector to show floating 3D labels.
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowEmptyLabelHint(false)}
+            className="text-slate-400 hover:text-white ml-1 shrink-0"
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {webglError && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 p-6">
@@ -747,6 +907,41 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
                 <Moon className="w-3.5 h-3.5 text-indigo-300" />
                 <span>Evening</span>
               </>
+            )}
+          </button>
+
+          {/* Floating 3D Cabinet Purpose Labels Toggle */}
+          <button
+            onClick={() => {
+              setShowLabels((prev) => {
+                const next = !prev;
+                if (next && labeledElements.length === 0) {
+                  setShowEmptyLabelHint(true);
+                } else {
+                  setShowEmptyLabelHint(false);
+                }
+                return next;
+              });
+            }}
+            title="Toggle floating 3D cabinet purpose labels (L)"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shadow-xl transition ${
+              showLabels && labeledElements.length > 0
+                ? 'bg-[#131820]/95 border-amber-400/80 text-amber-300'
+                : showLabels
+                  ? 'bg-[#131820]/95 border-slate-600 text-slate-200 hover:border-amber-400/60'
+                  : 'bg-[#131820]/95 border-slate-700/80 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Tag className="w-3.5 h-3.5" />
+            <span>Labels</span>
+            {labeledElements.length > 0 && (
+              <span
+                className={`px-1 rounded text-[10px] font-mono-arch ${
+                  showLabels ? 'bg-amber-400/20 text-amber-200' : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {labeledElements.length}
+              </span>
             )}
           </button>
 

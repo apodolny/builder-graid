@@ -8,12 +8,14 @@ import {
   GitCompare,
   Layers,
   MessageSquare,
+  Pencil,
   Plug,
   Plus,
   Redo2,
   Ruler,
   Share2,
   Table2,
+  Trash2,
   Undo2,
   Upload,
 } from 'lucide-react';
@@ -32,6 +34,8 @@ interface TopBarProps {
   onCloneOption: () => void;
   onToggleUnits: (units: UnitSystem) => void;
   onNewProjectOpen: () => void;
+  onRenameProjectOpen: () => void;
+  onDeleteProjectOpen: () => void;
   onImportJson: (file: File) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -55,6 +59,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCloneOption,
   onToggleUnits,
   onNewProjectOpen,
+  onRenameProjectOpen,
+  onDeleteProjectOpen,
   onImportJson,
   onUndo,
   onRedo,
@@ -116,6 +122,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="p-1.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition"
           >
             <FolderPlus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={onRenameProjectOpen}
+            title="Rename Active Project"
+            className="p-1.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-amber-300 transition"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={onDeleteProjectOpen}
+            disabled={projects.length <= 1}
+            title={
+              projects.length <= 1
+                ? 'Create another project before deleting the last one'
+                : 'Delete Active Project'
+            }
+            className="p-1.5 rounded-md bg-slate-800/80 hover:bg-rose-950/80 disabled:opacity-35 disabled:hover:bg-slate-800/80 text-slate-300 hover:text-rose-300 disabled:hover:text-slate-300 transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
           </button>
 
           <button

@@ -291,6 +291,25 @@ export function createBuilderGraidMcpServer(
   );
 
   register(
+    'rename_project',
+    'Rename an existing saved project by ID (or the active default project if projectId is omitted).',
+    {
+      projectId: z.string().optional(),
+      name: z.string().min(1).describe('New project name'),
+    },
+    ({ projectId, name }) => {
+      const project = projectId ? store.getProject(projectId) : store.getDefaultProject();
+      if (!project) return errorResult(`Project "${projectId}" not found.`);
+      const trimmed = name.trim();
+      if (!trimmed) return errorResult('Project name cannot be empty.');
+      const previousName = project.meta.name;
+      project.meta.name = trimmed;
+      const saved = store.saveProject(project, 'mcp', `MCP: Renamed project to "${trimmed}"`);
+      return jsonResult({ projectId: saved.id, previousName, name: saved.meta.name });
+    }
+  );
+
+  register(
     'delete_project',
     'Delete a saved project by ID.',
     { projectId: z.string().min(1) },
@@ -601,6 +620,10 @@ export function createBuilderGraidMcpServer(
       catalogKey: z.string().optional().describe('Catalog key or code, e.g. "base_36", "B36", "range_36", "sink_33", "island_84x39", "dining_table_60x36", "round_table_48", "dining_chair"'),
       code: z.string().optional(),
       name: z.string().optional(),
+      purpose: z
+        .string()
+        .optional()
+        .describe('Functional cabinet purpose / storage zone label shown as a floating 3D label (e.g. "Pots & Pans", "Coffee Station", "Trash & Recycling")'),
       category: ElementCategorySchema.optional(),
       type: ElementTypeSchema.optional(),
       x: DimValueSchema,
@@ -668,6 +691,7 @@ export function createBuilderGraidMcpServer(
         id: makeId('el'),
         code: args.code ?? cat?.code ?? 'CUST',
         name: args.name ?? cat?.name ?? 'Custom Unit',
+        purpose: args.purpose,
         category: args.category ?? cat!.category,
         type: args.type ?? cat!.type,
         x: resolveDim(args.x, u) ?? 0,
@@ -844,6 +868,10 @@ export function createBuilderGraidMcpServer(
       elementId: z.string().min(1),
       code: z.string().optional(),
       name: z.string().optional(),
+      purpose: z
+        .string()
+        .optional()
+        .describe('Functional cabinet purpose / storage zone label shown as a floating 3D label (pass "" to clear)'),
       x: DimValueSchema.optional(),
       y: DimValueSchema.optional(),
       width: DimValueSchema.optional(),
@@ -908,6 +936,7 @@ export function createBuilderGraidMcpServer(
 
       if (args.code !== undefined) el.code = args.code;
       if (args.name !== undefined) el.name = args.name;
+      if (args.purpose !== undefined) el.purpose = args.purpose.trim() || undefined;
       if (args.x !== undefined) el.x = resolveDim(args.x, u) ?? el.x;
       if (args.y !== undefined) el.y = resolveDim(args.y, u) ?? el.y;
       if (args.width !== undefined) el.width = resolveDim(args.width, u) ?? el.width;
@@ -1018,6 +1047,7 @@ export function createBuilderGraidMcpServer(
             panelReady: z.boolean().optional(),
             interiorLight: z.boolean().optional(),
             material: MaterialSpecSchema.optional(),
+            purpose: z.string().optional(),
             notes: z.string().optional(),
           })
         )
@@ -1031,6 +1061,7 @@ export function createBuilderGraidMcpServer(
             rotation: RotationSchema.default(0),
             wallId: z.string().optional(),
             width: DimValueSchema.optional(),
+            purpose: z.string().optional(),
             notes: z.string().optional(),
           })
         )
@@ -1066,6 +1097,7 @@ export function createBuilderGraidMcpServer(
         if (upd.panelReady !== undefined) el.panelReady = upd.panelReady;
         if (upd.interiorLight !== undefined) el.interiorLight = upd.interiorLight;
         if (upd.material !== undefined) el.material = { ...(el.material ?? {}), ...upd.material };
+        if (upd.purpose !== undefined) el.purpose = upd.purpose.trim() || undefined;
         if (upd.notes !== undefined) el.notes = upd.notes;
         updatedCount++;
       }
@@ -1094,6 +1126,7 @@ export function createBuilderGraidMcpServer(
           countertop: cat.countertop,
           overhang: cat.overhang,
           unitCost: cat.defaultCost,
+          purpose: add.purpose?.trim() || undefined,
           notes: add.notes,
         };
         opt.elements.push(el);

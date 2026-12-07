@@ -7,6 +7,7 @@ export interface CabinetScheduleRow {
   tag: string;
   id: string;
   name: string;
+  purpose: string;
   category: string;
   width: string;
   depth: string;
@@ -115,6 +116,7 @@ export function generateSchedules(project: Project, option: DesignOption): Proje
         tag: el.code,
         id: el.id,
         name: el.name,
+        purpose: el.purpose ?? '',
         category: el.category.replace('_', ' '),
         width: formatShortDim(el.width, units),
         depth: formatShortDim(el.depth, units),

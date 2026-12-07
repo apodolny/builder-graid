@@ -58,6 +58,35 @@ export async function apiCreateProject(payload: {
   return res.json();
 }
 
+export async function apiRenameProject(
+  projectId: string,
+  name: string
+): Promise<{ project: Project; canUndo: boolean; canRedo: boolean }> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to rename project' }));
+    throw new Error(err.error || 'Failed to rename project');
+  }
+  return res.json();
+}
+
+export async function apiDeleteProject(
+  projectId: string
+): Promise<{ deleted: boolean; projects: ProjectSummary[] }> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to delete project' }));
+    throw new Error(err.error || 'Failed to delete project');
+  }
+  return res.json();
+}
+
 export async function apiImportProject(project: unknown): Promise<Project> {
   const res = await fetch('/api/projects/import', {
     method: 'POST',

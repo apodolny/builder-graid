@@ -168,3 +168,46 @@ export function computeSeatCameraPose(
     posture,
   };
 }
+
+export interface LabelAnchor3D {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Compute a clean 3D anchor point (in feet) for a floating cabinet purpose label.
+ * Biased slightly toward the element's front face and separated vertically by category
+ * so stacked base + upper cabinets never overlap each other.
+ */
+export function computeElementLabelAnchor3D(el: KitchenElement): LabelAnchor3D {
+  const fp = getElementFootprint(el);
+  const frontBiasIn =
+    el.category === 'island' || el.category === 'furniture'
+      ? Math.min(8, el.depth * 0.28)
+      : el.depth * 0.48;
+
+  const anchorXIn = fp.cx + fp.frontDir.dx * frontBiasIn;
+  const anchorZIn = fp.cy + fp.frontDir.dy * frontBiasIn;
+
+  let anchorYIn: number;
+  if (el.category === 'upper_cabinet' || el.category === 'shelf') {
+    // Center-upper front of upper cabinet so it stays clear of base labels below
+    anchorYIn = el.elevation + el.height * 0.56;
+  } else if (el.category === 'tall_cabinet') {
+    // Comfortable standing eye height on tall towers / pantries
+    anchorYIn = el.elevation + Math.min(el.height * 0.72, 64);
+  } else if (el.category === 'island' || el.category === 'furniture') {
+    // Hover neatly right above tabletop / island counter
+    anchorYIn = el.elevation + el.height + 3;
+  } else {
+    // Base cabinets & appliances: float over upper front drawer/door zone
+    anchorYIn = el.elevation + Math.min(el.height * 0.78, Math.max(el.height - 4, el.height * 0.5));
+  }
+
+  return {
+    x: anchorXIn * IN_TO_FT,
+    y: anchorYIn * IN_TO_FT,
+    z: anchorZIn * IN_TO_FT,
+  };
+}

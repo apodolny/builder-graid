@@ -197,6 +197,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
                 <tr className="bg-slate-900/80 text-slate-400 font-mono-arch text-[11px] border-b border-slate-800">
                   <th className="text-left px-3 py-2.5">Tag</th>
                   <th className="text-left px-3 py-2.5">Description</th>
+                  <th className="text-left px-3 py-2.5">Purpose</th>
                   <th className="text-left px-3 py-2.5">Wall</th>
                   <th className="text-right px-3 py-2.5">W</th>
                   <th className="text-right px-3 py-2.5">D</th>
@@ -215,6 +216,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
                   >
                     <td className="px-3 py-2 font-mono-arch font-bold text-amber-300">{row.tag}</td>
                     <td className="px-3 py-2 text-slate-200">{row.name}</td>
+                    <td className="px-3 py-2 text-emerald-300">{row.purpose || <span className="text-slate-600">—</span>}</td>
                     <td className="px-3 py-2 text-slate-400">{row.wall}</td>
                     <td className="px-3 py-2 text-right font-mono-arch">{row.width}</td>
                     <td className="px-3 py-2 text-right font-mono-arch">{row.depth}</td>

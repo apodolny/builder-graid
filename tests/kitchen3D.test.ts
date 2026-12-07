@@ -4,6 +4,7 @@ import { buildKitchenScene, IN_TO_FT } from '../src/client/three/buildKitchenSce
 import {
   clampEyeHeightIn,
   collidesWithObstacles,
+  computeElementLabelAnchor3D,
   computeSeatCameraPose,
   DEFAULT_STANDING_EYE_IN,
   deriveSeatedEyeHeights,
@@ -229,4 +230,118 @@ describe('3D walkthrough eye height & sitting posture helpers', () => {
       scene.dispose();
     }
   });
+
+  it('computes distinct non-overlapping 3D floating label anchors for stacked base and upper cabinets', () => {
+    const base = KitchenElementSchema.parse({
+      id: 'b30',
+      code: 'B30',
+      name: '30" Base',
+      purpose: 'Pots & Pans',
+      category: 'base_cabinet',
+      type: 'base',
+      x: 24,
+      y: 0,
+      width: 30,
+      depth: 24,
+      height: 36,
+      elevation: 0,
+      rotation: 0,
+      countertop: true,
+    });
+    const upper = KitchenElementSchema.parse({
+      id: 'u30',
+      code: 'W3036',
+      name: '30" Upper',
+      purpose: 'Everyday Dishes',
+      category: 'upper_cabinet',
+      type: 'upper',
+      x: 24,
+      y: 0,
+      width: 30,
+      depth: 12,
+      height: 36,
+      elevation: 54,
+      rotation: 0,
+    });
+    const island = KitchenElementSchema.parse({
+      id: 'isl',
+      code: 'ISL',
+      name: 'Center Island',
+      purpose: 'Baking & Prep',
+      category: 'island',
+      type: 'island_base',
+      x: 48,
+      y: 66,
+      width: 72,
+      depth: 36,
+      height: 36,
+      elevation: 0,
+      rotation: 180,
+      countertop: true,
+    });
+
+    const baseA = computeElementLabelAnchor3D(base);
+    const upperA = computeElementLabelAnchor3D(upper);
+    const islandA = computeElementLabelAnchor3D(island);
+
+    // Base floats over upper front face (~28" AFF), Upper floats near center-upper (~74" AFF), Island floats above counter (~39" AFF)
+    expect(upperA.y - baseA.y).toBeGreaterThan(3.0); // > 36" vertical separation
+    expect(islandA.y / IN_TO_FT).toBeCloseTo(39, 1);
+    expect(baseA.z / IN_TO_FT).toBeGreaterThan(18); // biased toward front face (+Y)
+  });
+});
+
+describe('backsplash opening cutouts', () => {
+  it.each([
+    ['north', 0, 42, 44, 3],
+    ['west', 270, 42, 44, 3],
+    ['north', 0, 42, 8, 4],
+    ['west', 270, 42, 8, 4],
+    ['north', 0, 0, 80, 2],
+    ['west', 270, 0, 80, 2],
+  ] as const)('keeps full-height tile beside a %s opening (%s rotation, sill %s, height %s)',
+    (side, rotation, sillHeight, height, pieceCount) => {
+      const project = createStarterProject();
+      const option = project.options[0];
+      const wall = project.room.walls.find(w => w.side === side)!;
+      project.room.openings = [{
+        id: 'test-opening', wallId: wall.id, type: sillHeight ? 'window' : 'cased_opening',
+        label: 'Test opening', offset: 10, width: 20, height, sillHeight,
+        swingDirection: 'none',
+      }];
+      option.openingOverrides = [];
+      option.elements = [KitchenElementSchema.parse({
+        id: 'test-counter', code: 'B48', name: 'Test counter',
+        category: 'base_cabinet', type: 'base', wallId: wall.id,
+        x: 0, y: side === 'west' ? project.room.depth - 48 : 0,
+        width: 48, depth: 24, height: 36, rotation, countertop: true,
+      })];
+      const scene = buildKitchenScene(project, option, 'clay', 'daylight');
+      try {
+        const holder = scene.root.getObjectByName('backsplash-test-counter')!;
+        expect(holder.children).toHaveLength(pieceCount);
+        let area = 0;
+        for (const child of holder.children) {
+          const mesh = child as THREE.Mesh<THREE.BoxGeometry>;
+          const width = mesh.geometry.parameters.width / IN_TO_FT;
+          const tileHeight = mesh.geometry.parameters.height / IN_TO_FT;
+          const left = mesh.position.x / IN_TO_FT + 24 - width / 2;
+          const right = left + width;
+          const bottom = mesh.position.y / IN_TO_FT - tileHeight / 2;
+          const top = bottom + tileHeight;
+          expect(bottom).toBeGreaterThanOrEqual(36 - 1e-6);
+          expect(top).toBeLessThanOrEqual(54 + 1e-6);
+          const intersectionWidth = Math.max(0, Math.min(right, 30) - Math.max(left, 10));
+          const intersectionHeight = Math.max(0, Math.min(top, sillHeight + height) - Math.max(bottom, sillHeight));
+          expect(intersectionWidth * intersectionHeight).toBeCloseTo(0);
+          area += width * tileHeight;
+        }
+        const cutHeight = Math.min(54, sillHeight + height) - Math.max(36, sillHeight);
+        expect(area).toBeCloseTo(48 * 18 - 20 * cutHeight);
+        const wallRef = scene.cutawayWalls.find(w => w.wallId === wall.id)!;
+        expect(wallRef.attachedGroups).toContain(holder);
+      } finally {
+        scene.dispose();
+      }
+    });
 });

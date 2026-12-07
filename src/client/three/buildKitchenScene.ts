@@ -2055,44 +2055,69 @@ export function buildKitchenScene(
     root.add(ref.group);
   }
 
-  // 4. Backsplash Tile Strips behind perimeter countertop elements (clipped to any overlapping window sill!)
+  // 4. Backsplash strips: subtract actual opening rectangles rather than
+  // lowering an entire cabinet-width strip to an overlapping window sill.
   for (const el of option.elements) {
     if (!el.countertop || el.category === 'island' || el.category === 'upper_cabinet') continue;
     if (isCountertopOnlyElement(el) && !el.wallId) continue;
     const fp = getElementFootprint(el);
-
-    let bsHeightIn = 18;
     const wallObj = walls.find((w) => w.id === el.wallId);
+    let alongCenter = 0;
     if (wallObj) {
       const wLen = getWallLength(wallObj) || 1;
       const ux = (wallObj.x2 - wallObj.x1) / wLen;
       const uy = (wallObj.y2 - wallObj.y1) / wLen;
-      const alongCenter = (fp.cx - wallObj.x1) * ux + (fp.cy - wallObj.y1) * uy;
-      const halfSpan = (Math.abs(ux) > 0.5 ? fp.w : fp.h) / 2;
-      const elStart = alongCenter - halfSpan;
-      const elEnd = alongCenter + halfSpan;
-
-      for (const op of openings) {
-        if (op.wallId !== wallObj.id) continue;
-        if (elEnd > op.offset + 1 && elStart < op.offset + op.width - 1) {
-          bsHeightIn = Math.min(bsHeightIn, Math.max(0, op.sillHeight - 36));
-        }
-      }
+      alongCenter = (fp.cx - wallObj.x1) * ux + (fp.cy - wallObj.y1) * uy;
     }
 
-    if (bsHeightIn <= 0.5) continue;
-    const tileH = bsHeightIn * IN_TO_FT;
-    const tileY = 36 * IN_TO_FT + tileH / 2;
-    const bs = makeBox(el.width * IN_TO_FT, tileH, 0.03, bank.backsplash, bank.edgeLine, false, false);
+    type TileRect = { left: number; right: number; bottom: number; top: number };
+    let pieces: TileRect[] = [{
+      left: alongCenter - el.width / 2,
+      right: alongCenter + el.width / 2,
+      bottom: 36,
+      top: Math.min(54, project.room.ceilingHeight),
+    }];
+    for (const op of openings) {
+      if (!wallObj || op.wallId !== wallObj.id) continue;
+      const cut = {
+        left: op.offset, right: op.offset + op.width,
+        bottom: op.sillHeight, top: op.sillHeight + op.height,
+      };
+      pieces = pieces.flatMap((rect): TileRect[] => {
+        const left = Math.max(rect.left, cut.left);
+        const right = Math.min(rect.right, cut.right);
+        const bottom = Math.max(rect.bottom, cut.bottom);
+        const top = Math.min(rect.top, cut.top);
+        if (right <= left || top <= bottom) return [rect];
+        return [
+          { ...rect, right: left },
+          { ...rect, left: right },
+          { left, right, bottom: rect.bottom, top: bottom },
+          { left, right, bottom: top, top: rect.top },
+        ].filter((part) => part.right > part.left && part.top > part.bottom);
+      });
+    }
+
     const holder = new THREE.Group();
+    holder.name = `backsplash-${el.id}`;
     holder.position.set(fp.cx * IN_TO_FT, 0, fp.cy * IN_TO_FT);
     holder.rotation.y = -(el.rotation * Math.PI) / 180;
-    bs.position.set(0, tileY, -(el.depth * IN_TO_FT) / 2 + 0.02);
-    holder.add(bs);
-    const wallRef = cutawayWalls.find((cw) => cw.wallId === el.wallId);
-    if (wallRef) {
-      wallRef.attachedGroups.push(holder);
+    for (const rect of pieces) {
+      if (rect.top <= rect.bottom) continue;
+      const bs = makeBox(
+        (rect.right - rect.left) * IN_TO_FT,
+        (rect.top - rect.bottom) * IN_TO_FT,
+        0.03, bank.backsplash, bank.edgeLine, false, false
+      );
+      bs.position.set(
+        ((rect.left + rect.right) / 2 - alongCenter) * IN_TO_FT,
+        (rect.bottom + rect.top) / 2 * IN_TO_FT,
+        -(el.depth * IN_TO_FT) / 2 + 0.02
+      );
+      holder.add(bs);
     }
+    const wallRef = cutawayWalls.find((cw) => cw.wallId === el.wallId);
+    if (wallRef) wallRef.attachedGroups.push(holder);
     root.add(holder);
   }
 

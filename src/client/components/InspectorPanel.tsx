@@ -239,6 +239,38 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
                 />
               </div>
+              <div>
+                <label className="text-[10px] font-mono-arch uppercase text-amber-300/90 block mb-1">
+                  Purpose <span className="text-slate-500 normal-case font-sans">(3D floating label)</span>
+                </label>
+                <input
+                  type="text"
+                  list="cabinet-purpose-suggestions"
+                  value={selectedEl.purpose ?? ''}
+                  onChange={(e) =>
+                    onUpdateElement(selectedEl.id, {
+                      purpose: e.target.value || undefined,
+                    })
+                  }
+                  placeholder="e.g. Pots & Pans, Coffee Station, Trash..."
+                  className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500/80 focus:outline-none rounded px-2 py-1 text-xs text-amber-100 placeholder:text-slate-600"
+                />
+                <datalist id="cabinet-purpose-suggestions">
+                  <option value="Pots & Pans" />
+                  <option value="Spices & Oils" />
+                  <option value="Trash & Recycling" />
+                  <option value="Everyday Dishes" />
+                  <option value="Glasses & Mugs" />
+                  <option value="Utensils & Flatware" />
+                  <option value="Coffee Station" />
+                  <option value="Baking & Sheets" />
+                  <option value="Pantry / Dry Goods" />
+                  <option value="Small Appliances" />
+                  <option value="Cleaning Supplies" />
+                  <option value="Serving & Linens" />
+                  <option value="Food Prep" />
+                </datalist>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] font-mono-arch uppercase text-slate-400 block mb-1">

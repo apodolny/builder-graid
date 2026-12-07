@@ -330,14 +330,22 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
       if (overlapX > 12 && overlapY <= 0) {
         const gap = Math.max(rB.y - (rA.y + rA.h), rA.y - (rB.y + rB.h));
         if (gap >= 12 && gap <= 84) {
-          if (minAisleIn === null || gap < minAisleIn) minAisleIn = gap;
           const xStart = Math.max(rA.x, rB.x);
           const yStart = rA.y < rB.y ? rA.y + rA.h : rB.y + rB.h;
+          const aisleRect: Rect = { x: xStart, y: yStart, w: overlapX, h: gap };
+          const occupied = floorEls.some(
+            (other) =>
+              other.id !== a.id &&
+              other.id !== b.id &&
+              rectsOverlap(getCountertopRect(other) ?? getElementFootprint(other), aisleRect, 2)
+          );
+          if (occupied) continue;
+          if (minAisleIn === null || gap < minAisleIn) minAisleIn = gap;
           const status: CheckSeverity = gap >= 42 ? 'pass' : gap >= 36 ? 'warn' : 'fail';
           clearanceZones.push({
             id: `aisle-${a.id}-${b.id}`,
             label: formatDimension(gap, units),
-            rect: { x: xStart, y: yStart, w: overlapX, h: gap },
+            rect: aisleRect,
             widthIn: gap,
             status,
           });
@@ -345,14 +353,22 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
       } else if (overlapY > 12 && overlapX <= 0) {
         const gap = Math.max(rB.x - (rA.x + rA.w), rA.x - (rB.x + rB.w));
         if (gap >= 12 && gap <= 84) {
-          if (minAisleIn === null || gap < minAisleIn) minAisleIn = gap;
           const yStart = Math.max(rA.y, rB.y);
           const xStart = rA.x < rB.x ? rA.x + rA.w : rB.x + rB.w;
+          const aisleRect: Rect = { x: xStart, y: yStart, w: gap, h: overlapY };
+          const occupied = floorEls.some(
+            (other) =>
+              other.id !== a.id &&
+              other.id !== b.id &&
+              rectsOverlap(getCountertopRect(other) ?? getElementFootprint(other), aisleRect, 2)
+          );
+          if (occupied) continue;
+          if (minAisleIn === null || gap < minAisleIn) minAisleIn = gap;
           const status: CheckSeverity = gap >= 42 ? 'pass' : gap >= 36 ? 'warn' : 'fail';
           clearanceZones.push({
             id: `aisle-${a.id}-${b.id}`,
             label: formatDimension(gap, units),
-            rect: { x: xStart, y: yStart, w: gap, h: overlapY },
+            rect: aisleRect,
             widthIn: gap,
             status,
           });

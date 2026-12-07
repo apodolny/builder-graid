@@ -199,10 +199,35 @@ export function createAppServer(options?: {
     }
   });
 
+  app.patch('/api/projects/:id', (req, res) => {
+    try {
+      const project = store.getProject(req.params.id);
+      if (!project) return res.status(404).json({ error: 'Project not found' });
+      const { name, description, address, client, designer } = req.body ?? {};
+      if (name !== undefined) {
+        const trimmed = String(name).trim();
+        if (!trimmed) return res.status(400).json({ error: 'Project name cannot be empty' });
+        project.meta.name = trimmed;
+      }
+      if (description !== undefined) project.meta.description = String(description);
+      if (address !== undefined) project.meta.address = String(address);
+      if (client !== undefined) project.meta.client = String(client);
+      if (designer !== undefined) project.meta.designer = String(designer);
+      const saved = store.saveProject(project, 'ui', `Renamed project to "${project.meta.name}"`);
+      res.json({
+        project: saved,
+        canUndo: store.canUndo(saved.id),
+        canRedo: store.canRedo(saved.id),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.delete('/api/projects/:id', (req, res) => {
     const ok = store.deleteProject(req.params.id);
     if (!ok) return res.status(404).json({ error: 'Project not found' });
-    res.json({ deleted: true });
+    res.json({ deleted: true, projects: store.listProjects() });
   });
 
   app.post('/api/projects/:id/undo', (req, res) => {
