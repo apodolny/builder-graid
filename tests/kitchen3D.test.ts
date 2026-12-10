@@ -553,4 +553,95 @@ describe('Custom 3D appliances & external mesh fitting', () => {
     // Running again should be a no-op
     expect(fixInvertedClosedMeshes(group)).toBe(0);
   });
+
+  it('renders pocket-door coffee bar cabinets in both closed and retracted-open states, plus global doorOverride', () => {
+    const project = createStarterProject();
+    const option = project.options[0];
+    option.elements = [
+      KitchenElementSchema.parse({
+        id: 'pocket-bar',
+        code: 'PKT36',
+        name: '36" Pocket-Door Coffee Bar',
+        category: 'tall_cabinet',
+        type: 'pantry',
+        x: 24,
+        y: 0,
+        width: 36,
+        depth: 24,
+        height: 90,
+        elevation: 0,
+        rotation: 0,
+        doors: 2,
+        drawers: 0,
+        hingeSide: 'both',
+        doorStyle: 'shaker',
+        doorMechanism: 'pocket',
+        doorsOpen: false,
+        interiorLight: true,
+        interiorConfig: {
+          counterHeight: 34,
+          shelves: 2,
+          rolloutDrawers: 4,
+          rolloutColumns: 1,
+          upperBridgeHeight: 16,
+        },
+      }),
+      KitchenElementSchema.parse({
+        id: 'hinged-upper',
+        code: 'W3036',
+        name: '30" Wall Cabinet',
+        category: 'upper_cabinet',
+        type: 'upper',
+        x: 60,
+        y: 0,
+        width: 30,
+        depth: 12,
+        height: 36,
+        elevation: 54,
+        rotation: 0,
+        doors: 2,
+        drawers: 0,
+        hingeSide: 'both',
+        doorStyle: 'shaker',
+        doorsOpen: false,
+      }),
+    ];
+
+    // Closed state ('auto' with doorsOpen=false): pocket doors stay flush (rotation.y === 0)
+    const closedScene = buildKitchenScene(project, option, 'realistic', 'daylight', undefined, 'auto');
+    try {
+      const pocketGrp = closedScene.root.children.find((c) => c.userData.elementId === 'pocket-bar')!;
+      const leftDoor = pocketGrp.getObjectByName('pocket-door-0')!;
+      const rightDoor = pocketGrp.getObjectByName('pocket-door-1')!;
+      expect(leftDoor).toBeTruthy();
+      expect(rightDoor).toBeTruthy();
+      expect(leftDoor.rotation.y).toBeCloseTo(0, 4);
+      expect(rightDoor.rotation.y).toBeCloseTo(0, 4);
+
+      const upperClosedBox = new THREE.Box3().setFromObject(
+        closedScene.root.children.find((c) => c.userData.elementId === 'hinged-upper')!
+      );
+      expect(upperClosedBox.max.z / IN_TO_FT).toBeLessThan(14);
+    } finally {
+      closedScene.dispose();
+    }
+
+    // Open state via global doorOverride='open': pocket doors pivot +/-90deg into side slots & hinged doors swing open
+    const openScene = buildKitchenScene(project, option, 'realistic', 'daylight', undefined, 'open');
+    try {
+      const pocketGrp = openScene.root.children.find((c) => c.userData.elementId === 'pocket-bar')!;
+      const leftDoor = pocketGrp.getObjectByName('pocket-door-0')!;
+      const rightDoor = pocketGrp.getObjectByName('pocket-door-1')!;
+      expect(leftDoor.rotation.y).toBeCloseTo(-Math.PI / 2, 4);
+      expect(rightDoor.rotation.y).toBeCloseTo(Math.PI / 2, 4);
+
+      // Hinged upper doors swing outward into +Z (~14" leaf extends well past 12" cabinet depth)
+      const upperOpenBox = new THREE.Box3().setFromObject(
+        openScene.root.children.find((c) => c.userData.elementId === 'hinged-upper')!
+      );
+      expect(upperOpenBox.max.z / IN_TO_FT).toBeGreaterThan(22);
+    } finally {
+      openScene.dispose();
+    }
+  });
 });

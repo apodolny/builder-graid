@@ -167,6 +167,23 @@ export const DoorStyleSchema = z.enum([
 ]);
 export type DoorStyle = z.infer<typeof DoorStyleSchema>;
 
+export const DoorMechanismSchema = z.enum(['hinged', 'pocket']);
+export type DoorMechanism = z.infer<typeof DoorMechanismSchema>;
+
+export const CabinetInteriorSchema = z.object({
+  /** Optional interior counter / appliance shelf elevation from cabinet bottom (in inches, e.g. 34" for coffee bar / microwave) */
+  counterHeight: z.number().min(0).max(84).optional(),
+  /** Number of upper adjustable shelves inside the cabinet bay */
+  shelves: z.number().int().min(0).max(8).optional(),
+  /** Number of interior wooden roll-out drawers / trays below the counter shelf */
+  rolloutDrawers: z.number().int().min(0).max(6).optional(),
+  /** Columns of interior roll-out drawers (1 = full width, 2 = side-by-side dual stacks) */
+  rolloutColumns: z.number().int().min(1).max(2).optional(),
+  /** Optional height (in inches) of a closed upper bridge cabinet section above pocket doors */
+  upperBridgeHeight: z.number().min(0).max(48).optional(),
+});
+export type CabinetInterior = z.infer<typeof CabinetInteriorSchema>;
+
 export const WaterfallSideSchema = z.enum(['left', 'right', 'front', 'back']);
 export type WaterfallSide = z.infer<typeof WaterfallSideSchema>;
 
@@ -270,6 +287,12 @@ export const KitchenElementSchema = z.object({
   hingeSide: z.enum(['left', 'right', 'both', 'none']).default('none'),
   /** Cabinet door style: solid, shaker, glass, reeded_glass, mullion_glass, or open */
   doorStyle: DoorStyleSchema.optional(),
+  /** Door opening mechanism: standard hinged swing or retractable pocket doors */
+  doorMechanism: DoorMechanismSchema.optional(),
+  /** Whether this cabinet's doors (and drawers) are visualized in the open state in 3D / elevation / plan */
+  doorsOpen: z.boolean().optional(),
+  /** Optional custom interior layout (counter shelf, upper shelves, roll-out drawers, upper bridge) for pocket-door & open cabinets */
+  interiorConfig: CabinetInteriorSchema.optional(),
   /** Panel-ready appliance overlay matching surrounding cabinetry (e.g. fridge, dishwasher) */
   panelReady: z.boolean().optional(),
   /** Optional interior cabinet accent lighting (great for glass & reeded-glass display uppers) */

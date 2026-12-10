@@ -6,6 +6,7 @@ import type {
   CustomAppliancePreset,
   CustomModelSpec,
   DesignOption,
+  DoorMechanism,
   DoorStyle,
   KitchenElement,
   MaterialSpec,
@@ -460,34 +461,198 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     />
                   )}
 
-                  {selectedEl.doors > 0 && (
+                  {(selectedEl.doors > 0 || selectedEl.drawers > 0) && (
                     <div className="space-y-2 pt-1">
-                      <div>
-                        <label className="text-[10px] font-mono-arch uppercase text-slate-400 block mb-1">
-                          Door Style
+                      {selectedEl.doors > 0 && (
+                        <>
+                          <div>
+                            <label className="text-[10px] font-mono-arch uppercase text-slate-400 block mb-1">
+                              Door Style
+                            </label>
+                            <select
+                              value={selectedEl.doorStyle ?? 'shaker'}
+                              onChange={(e) =>
+                                onUpdateElement(selectedEl.id, {
+                                  doorStyle: e.target.value as DoorStyle,
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                            >
+                              <option value="shaker">Shaker (Recessed Panel)</option>
+                              <option value="solid">Flat Slab (Solid)</option>
+                              <option value="glass">Clear Glass Display</option>
+                              <option value="reeded_glass">Reeded / Fluted Glass</option>
+                              <option value="mullion_glass">Mullion Glass</option>
+                              <option value="open">Open Display Shelves</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-mono-arch uppercase text-slate-400 block mb-1">
+                              Door Mechanism
+                            </label>
+                            <select
+                              value={selectedEl.doorMechanism ?? 'hinged'}
+                              onChange={(e) => {
+                                const mech = e.target.value as DoorMechanism;
+                                const isTallCab =
+                                  selectedEl.category === 'tall_cabinet' ||
+                                  selectedEl.height >= 60;
+                                onUpdateElement(selectedEl.id, {
+                                  doorMechanism: mech,
+                                  ...(mech === 'pocket' && !selectedEl.interiorConfig
+                                    ? {
+                                        interiorConfig: isTallCab
+                                          ? {
+                                              counterHeight: 34,
+                                              shelves: 2,
+                                              rolloutDrawers: 4,
+                                              rolloutColumns: 1,
+                                              upperBridgeHeight: 16,
+                                            }
+                                          : { shelves: 2, rolloutDrawers: 0 },
+                                      }
+                                    : {}),
+                                });
+                              }}
+                              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                            >
+                              <option value="hinged">Standard Hinged Swing</option>
+                              <option value="pocket">Retractable Pocket Doors</option>
+                            </select>
+                          </div>
+                        </>
+                      )}
+
+                      {/* Open / Closed Visualization State */}
+                      <div className="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded px-2 py-1.5">
+                        <label className="text-xs text-slate-200 font-medium">
+                          {selectedEl.doorMechanism === 'pocket'
+                            ? 'Pocket Doors Retracted (Open)'
+                            : selectedEl.doors > 0
+                              ? 'Visualize Doors Open'
+                              : 'Visualize Drawers Open'}
                         </label>
-                        <select
-                          value={selectedEl.doorStyle ?? 'shaker'}
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedEl.doorsOpen)}
                           onChange={(e) =>
                             onUpdateElement(selectedEl.id, {
-                              doorStyle: e.target.value as DoorStyle,
+                              doorsOpen: e.target.checked,
                             })
                           }
-                          className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
-                        >
-                          <option value="shaker">Shaker (Recessed Panel)</option>
-                          <option value="solid">Flat Slab (Solid)</option>
-                          <option value="glass">Clear Glass Display</option>
-                          <option value="reeded_glass">Reeded / Fluted Glass</option>
-                          <option value="mullion_glass">Mullion Glass</option>
-                          <option value="open">Open Display Shelves</option>
-                        </select>
+                          className="accent-amber-500"
+                        />
                       </div>
+
+                      {/* Pocket-Door Interior Bay Configurator */}
+                      {selectedEl.doorMechanism === 'pocket' && (
+                        <div className="space-y-2 bg-slate-950/60 border border-slate-800 rounded-lg p-2">
+                          <div className="text-[10px] font-mono-arch uppercase text-amber-300 tracking-wider">
+                            Pocket-Door Interior Bay
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <DimInput
+                              label="Counter Shelf H"
+                              valueInches={selectedEl.interiorConfig?.counterHeight ?? 0}
+                              units={units}
+                              onCommit={(val) =>
+                                onUpdateElement(selectedEl.id, {
+                                  interiorConfig: {
+                                    ...(selectedEl.interiorConfig ?? {}),
+                                    counterHeight: Math.max(0, val),
+                                  },
+                                })
+                              }
+                            />
+                            <DimInput
+                              label="Upper Bridge H"
+                              valueInches={selectedEl.interiorConfig?.upperBridgeHeight ?? 0}
+                              units={units}
+                              onCommit={(val) =>
+                                onUpdateElement(selectedEl.id, {
+                                  interiorConfig: {
+                                    ...(selectedEl.interiorConfig ?? {}),
+                                    upperBridgeHeight: Math.max(0, val),
+                                  },
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <div>
+                              <label className="text-[10px] text-slate-400 block mb-0.5">
+                                Shelves
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={8}
+                                value={selectedEl.interiorConfig?.shelves ?? 2}
+                                onChange={(e) =>
+                                  onUpdateElement(selectedEl.id, {
+                                    interiorConfig: {
+                                      ...(selectedEl.interiorConfig ?? {}),
+                                      shelves: Math.max(0, Math.min(8, Number(e.target.value) || 0)),
+                                    },
+                                  })
+                                }
+                                className="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono-arch text-slate-100"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-slate-400 block mb-0.5">
+                                Roll-Outs
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={6}
+                                value={selectedEl.interiorConfig?.rolloutDrawers ?? 0}
+                                onChange={(e) =>
+                                  onUpdateElement(selectedEl.id, {
+                                    interiorConfig: {
+                                      ...(selectedEl.interiorConfig ?? {}),
+                                      rolloutDrawers: Math.max(
+                                        0,
+                                        Math.min(6, Number(e.target.value) || 0)
+                                      ),
+                                    },
+                                  })
+                                }
+                                className="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono-arch text-slate-100"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-slate-400 block mb-0.5">
+                                Stacks
+                              </label>
+                              <select
+                                value={selectedEl.interiorConfig?.rolloutColumns ?? 1}
+                                onChange={(e) =>
+                                  onUpdateElement(selectedEl.id, {
+                                    interiorConfig: {
+                                      ...(selectedEl.interiorConfig ?? {}),
+                                      rolloutColumns: Number(e.target.value) === 2 ? 2 : 1,
+                                    },
+                                  })
+                                }
+                                className="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-xs text-slate-100"
+                              >
+                                <option value={1}>1 Col</option>
+                                <option value={2}>2 Cols</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
                       {(selectedEl.doorStyle === 'glass' ||
                         selectedEl.doorStyle === 'reeded_glass' ||
                         selectedEl.doorStyle === 'mullion_glass' ||
-                        selectedEl.doorStyle === 'open') && (
+                        selectedEl.doorStyle === 'open' ||
+                        selectedEl.doorMechanism === 'pocket' ||
+                        selectedEl.doorsOpen) && (
                         <div className="flex items-center justify-between">
                           <label className="text-xs text-slate-300">Interior Display Light</label>
                           <input

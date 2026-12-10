@@ -487,6 +487,36 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
     expect(customApplRes.added.customModel.finish).toBe('matte_black');
     expect(customApplRes.added.customModel.url).toBe('/api/assets/espresso.glb');
     expect(customApplRes.added.customModel.rotationY).toBe(90);
+
+    // 3f. Add a pocket-door coffee bar pantry from catalog & toggle open/closed via MCP
+    const pocketAdd = parseText(
+      await registry.callTool('add_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        catalogKey: 'pocket_coffee_bar_36',
+        x: '120"',
+        y: '0"',
+        rotation: 0,
+        wallId: 'wall-north',
+      })
+    );
+    expect(pocketAdd.added.doorMechanism).toBe('pocket');
+    expect(pocketAdd.added.doorsOpen).toBe(true);
+    expect(pocketAdd.added.interiorConfig.rolloutDrawers).toBe(4);
+    expect(pocketAdd.added.interiorConfig.upperBridgeHeight).toBe(16);
+
+    const pocketClose = parseText(
+      await registry.callTool('update_element', {
+        projectId: starterId,
+        optionId: cloneRes.optionId,
+        elementId: pocketAdd.added.id,
+        doorsOpen: false,
+        interiorConfig: { rolloutColumns: 2, rolloutDrawers: 3 },
+      })
+    );
+    expect(pocketClose.updated.doorsOpen).toBe(false);
+    expect(pocketClose.updated.interiorConfig.rolloutColumns).toBe(2);
+    expect(pocketClose.updated.interiorConfig.rolloutDrawers).toBe(3);
     expect(matRes.finishPalette.materials.floor.pattern).toBe('floor_herringbone');
     expect(matRes.finishPalette.materials.backsplash.pattern).toBe('tile_square');
 

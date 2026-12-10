@@ -1,7 +1,9 @@
 import type {
   BackFace,
+  CabinetInterior,
   CostRule,
   CustomModelSpec,
+  DoorMechanism,
   DoorStyle,
   ElementCategory,
   ElementType,
@@ -23,6 +25,9 @@ export interface CatalogItem {
   drawers: number;
   hingeSide: 'left' | 'right' | 'both' | 'none';
   doorStyle?: DoorStyle;
+  doorMechanism?: DoorMechanism;
+  doorsOpen?: boolean;
+  interiorConfig?: CabinetInterior;
   panelReady?: boolean;
   interiorLight?: boolean;
   drawerHeights?: number[];
@@ -418,6 +423,87 @@ export const ELEMENT_CATALOG: CatalogItem[] = [
   },
 
   // Tall / Pantry Cabinets
+  {
+    key: 'pocket_coffee_bar_36',
+    code: 'PKT36',
+    name: '36" × 90" Pocket-Door Coffee Bar Pantry',
+    category: 'tall_cabinet',
+    type: 'pantry',
+    width: 36,
+    depth: 24,
+    height: 90,
+    elevation: 0,
+    doors: 2,
+    drawers: 0,
+    hingeSide: 'both',
+    doorStyle: 'shaker',
+    doorMechanism: 'pocket',
+    doorsOpen: true,
+    interiorLight: true,
+    interiorConfig: {
+      counterHeight: 34,
+      shelves: 2,
+      rolloutDrawers: 4,
+      rolloutColumns: 1,
+      upperBridgeHeight: 16,
+    },
+    countertop: false,
+    defaultCost: 2650,
+    description: 'Tall appliance garage with retractable pocket doors, wood counter shelf, 4 roll-out drawers & upper bridge',
+  },
+  {
+    key: 'pocket_pantry_42',
+    code: 'PKT42',
+    name: '42" × 90" Pocket-Door Pantry (Dual Roll-Outs)',
+    category: 'tall_cabinet',
+    type: 'pantry',
+    width: 42,
+    depth: 24,
+    height: 90,
+    elevation: 0,
+    doors: 2,
+    drawers: 0,
+    hingeSide: 'both',
+    doorStyle: 'shaker',
+    doorMechanism: 'pocket',
+    doorsOpen: true,
+    interiorLight: true,
+    interiorConfig: {
+      counterHeight: 34,
+      shelves: 1,
+      rolloutDrawers: 3,
+      rolloutColumns: 2,
+      upperBridgeHeight: 16,
+    },
+    countertop: false,
+    defaultCost: 3150,
+    description: '42" retractable pocket-door appliance pantry with microwave/appliance shelf & dual-column roll-out trays',
+  },
+  {
+    key: 'appliance_garage_30',
+    code: 'APG30',
+    name: '30" Countertop Pocket Appliance Garage',
+    category: 'upper_cabinet',
+    type: 'upper',
+    width: 30,
+    depth: 18,
+    height: 54,
+    elevation: 36,
+    doors: 2,
+    drawers: 0,
+    hingeSide: 'both',
+    doorStyle: 'shaker',
+    doorMechanism: 'pocket',
+    doorsOpen: true,
+    interiorLight: true,
+    interiorConfig: {
+      shelves: 2,
+      rolloutDrawers: 0,
+    },
+    countertop: false,
+    defaultCost: 1380,
+    description: 'Counter-standing retractable pocket-door garage for espresso maker, toaster, or mixer',
+  },
   {
     key: 'pantry_24x90',
     code: 'T2490',

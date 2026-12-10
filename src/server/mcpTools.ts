@@ -17,9 +17,11 @@ import { generateSchedules } from '../shared/schedules.js';
 import {
   AnnotationCategorySchema,
   BackFaceSchema,
+  CabinetInteriorSchema,
   CustomApplianceFinishSchema,
   CustomAppliancePresetSchema,
   CustomModelSpecSchema,
+  DoorMechanismSchema,
   DoorStyleSchema,
   ElementCategorySchema,
   ElementTypeSchema,
@@ -643,6 +645,16 @@ export function createBuilderGraidMcpServer(
       doorStyle: DoorStyleSchema.optional().describe(
         'Cabinet door front style: solid, shaker, glass, reeded_glass, mullion_glass, or open'
       ),
+      doorMechanism: DoorMechanismSchema.optional().describe(
+        'Door opening mechanism: hinged (standard swing) or pocket (retractable pocket doors for coffee bars / appliance garages)'
+      ),
+      doorsOpen: z
+        .boolean()
+        .optional()
+        .describe('Visualize this cabinet with its doors (or pocket doors / drawers) open in 3D, elevation, and plan'),
+      interiorConfig: CabinetInteriorSchema.optional().describe(
+        'Interior layout for pocket-door & open cabinets ({ counterHeight, shelves, rolloutDrawers, rolloutColumns, upperBridgeHeight })'
+      ),
       panelReady: z
         .boolean()
         .optional()
@@ -718,6 +730,9 @@ export function createBuilderGraidMcpServer(
           0,
         hingeSide: args.hingeSide ?? cat?.hingeSide ?? 'none',
         doorStyle: args.doorStyle ?? cat?.doorStyle,
+        doorMechanism: args.doorMechanism ?? cat?.doorMechanism,
+        doorsOpen: args.doorsOpen ?? cat?.doorsOpen,
+        interiorConfig: args.interiorConfig ?? (cat?.interiorConfig ? { ...cat.interiorConfig } : undefined),
         panelReady: args.panelReady ?? cat?.panelReady,
         interiorLight: args.interiorLight ?? cat?.interiorLight,
         waterfallSides: args.waterfallSides,
@@ -963,6 +978,16 @@ export function createBuilderGraidMcpServer(
       doorStyle: DoorStyleSchema.optional().describe(
         'Cabinet door front style: solid, shaker, glass, reeded_glass, mullion_glass, or open'
       ),
+      doorMechanism: DoorMechanismSchema.optional().describe(
+        'Door opening mechanism: hinged (standard swing) or pocket (retractable pocket doors)'
+      ),
+      doorsOpen: z
+        .boolean()
+        .optional()
+        .describe('Toggle whether this cabinet is visualized open (true) or closed (false)'),
+      interiorConfig: CabinetInteriorSchema.optional().describe(
+        'Update pocket-door / open-cabinet interior layout ({ counterHeight, shelves, rolloutDrawers, rolloutColumns, upperBridgeHeight })'
+      ),
       panelReady: z
         .boolean()
         .optional()
@@ -1029,6 +1054,11 @@ export function createBuilderGraidMcpServer(
       if (args.drawers !== undefined) el.drawers = args.drawers;
       if (args.hingeSide !== undefined) el.hingeSide = args.hingeSide;
       if (args.doorStyle !== undefined) el.doorStyle = args.doorStyle;
+      if (args.doorMechanism !== undefined) el.doorMechanism = args.doorMechanism;
+      if (args.doorsOpen !== undefined) el.doorsOpen = args.doorsOpen;
+      if (args.interiorConfig !== undefined) {
+        el.interiorConfig = { ...(el.interiorConfig ?? {}), ...args.interiorConfig };
+      }
       if (args.panelReady !== undefined) el.panelReady = args.panelReady;
       if (args.interiorLight !== undefined) el.interiorLight = args.interiorLight;
       if (args.waterfallSides !== undefined) el.waterfallSides = args.waterfallSides;

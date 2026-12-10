@@ -26,6 +26,7 @@ export const IN_TO_FT = 1 / 12;
 
 export type RenderStyle3D = 'realistic' | 'clay';
 export type LightingMood3D = 'daylight' | 'evening';
+export type DoorStateOverride3D = 'auto' | 'open' | 'closed';
 
 export interface CutawayWallRef {
   wallId: string;
@@ -1055,6 +1056,318 @@ function buildHollowDisplayCarcass(
   }
 }
 
+function buildOpenDrawerBox(
+  parent: THREE.Group,
+  w: number,
+  h: number,
+  boxD: number,
+  centerY: number,
+  frontFaceZ: number,
+  faceDir: 1 | -1,
+  bank: MaterialBank
+) {
+  const wallT = 0.045;
+  const sideH = Math.max(0.12, h * 0.72);
+  const sideY = centerY - (h - sideH) * 0.35;
+  const boxCenterZ = frontFaceZ - faceDir * (boxD / 2);
+  const innerW = Math.max(0.12, w - 0.14);
+
+  const leftSide = makeBox(wallT, sideH, boxD, bank.cabinetInterior, bank.edgeLine, false, false);
+  leftSide.position.set(-innerW / 2 + wallT / 2, sideY, boxCenterZ);
+  parent.add(leftSide);
+
+  const rightSide = makeBox(wallT, sideH, boxD, bank.cabinetInterior, bank.edgeLine, false, false);
+  rightSide.position.set(innerW / 2 - wallT / 2, sideY, boxCenterZ);
+  parent.add(rightSide);
+
+  const bottom = makeBox(innerW, 0.04, boxD, bank.cabinetInterior, bank.edgeLine, false, false);
+  bottom.position.set(0, sideY - sideH / 2 + 0.02, boxCenterZ);
+  parent.add(bottom);
+}
+
+function buildPocketDoorCabinet3D(
+  parent: THREE.Group,
+  el: KitchenElement,
+  w: number,
+  boxH: number,
+  d: number,
+  toeH: number,
+  cabMat: THREE.Material,
+  bank: MaterialBank,
+  addEdges: boolean,
+  isOpen: boolean
+) {
+  const outerT = 0.065; // 3/4" outer carcass panels
+  const innerT = 0.055; // 5/8" warm wood inner pocket partition
+  const doorStyle: DoorStyle = el.doorStyle ?? 'shaker';
+  const doorCount = Math.max(1, Math.min(2, el.doors || 2));
+  const ic = el.interiorConfig;
+  const isTall = el.category === 'tall_cabinet' || boxH >= 5.2;
+
+  // Optional closed upper bridge cabinet section above the pocket doors (as in tall coffee-bar pantries)
+  const rawBridgeH = (ic?.upperBridgeHeight ?? 0) * IN_TO_FT;
+  const bridgeH = rawBridgeH >= 0.35 ? Math.min(boxH * 0.42, rawBridgeH) : 0;
+  const bayBottomY = toeH;
+  const bayTopY = toeH + boxH - bridgeH;
+  const bayH = Math.max(1.0, bayTopY - bayBottomY);
+
+  // Outer cabinet box (left, right, top, bottom, warm wood interior back)
+  const back = makeBox(w - outerT * 2, boxH, outerT, bank.cabinetInterior, bank.edgeLine, false, false);
+  back.position.set(0, toeH + boxH / 2, -d / 2 + outerT / 2);
+  parent.add(back);
+
+  const leftOuter = makeBox(outerT, boxH, d, cabMat, bank.edgeLine, addEdges);
+  leftOuter.position.set(-w / 2 + outerT / 2, toeH + boxH / 2, 0);
+  parent.add(leftOuter);
+
+  const rightOuter = makeBox(outerT, boxH, d, cabMat, bank.edgeLine, addEdges);
+  rightOuter.position.set(w / 2 - outerT / 2, toeH + boxH / 2, 0);
+  parent.add(rightOuter);
+
+  const topSlab = makeBox(w - outerT * 2, outerT, d, cabMat, bank.edgeLine, addEdges);
+  topSlab.position.set(0, toeH + boxH - outerT / 2, 0);
+  parent.add(topSlab);
+
+  const botSlab = makeBox(w - outerT * 2, outerT, d, cabMat, bank.edgeLine, addEdges);
+  botSlab.position.set(0, toeH + outerT / 2, 0);
+  parent.add(botSlab);
+
+  // Upper bridge horizontal divider & closed upper bridge doors
+  if (bridgeH > 0) {
+    const divider = makeBox(w - outerT * 2, outerT, d, cabMat, bank.edgeLine, addEdges);
+    divider.position.set(0, bayTopY + outerT / 2, 0);
+    parent.add(divider);
+
+    const bridgeGap = 0.03;
+    const bridgeDoors = w >= 1.6 ? 2 : 1;
+    const bw = (w - bridgeGap * (bridgeDoors + 1)) / bridgeDoors;
+    const bh = Math.max(0.25, bridgeH - bridgeGap * 2);
+    const bridgeCy = bayTopY + bridgeH / 2;
+    for (let i = 0; i < bridgeDoors; i++) {
+      const bcx = -w / 2 + bridgeGap + bw / 2 + i * (bw + bridgeGap);
+      buildSingleDoorFront(
+        parent,
+        bcx,
+        bridgeCy,
+        d / 2,
+        1,
+        bw,
+        bh,
+        doorStyle === 'open' ? 'shaker' : doorStyle,
+        cabMat,
+        bank,
+        addEdges
+      );
+      const pullOff = bridgeDoors >= 2 ? (i === 0 ? bw * 0.36 : -bw * 0.36) : bw * 0.36;
+      const pull = makeBox(0.035, Math.min(0.42, bh * 0.36), 0.045, bank.hardware, bank.edgeLine, false, false);
+      pull.position.set(bcx + pullOff, bridgeCy - bh * 0.14, d / 2 + 0.115);
+      parent.add(pull);
+    }
+  }
+
+  // Pocket channel slots (left & right for double doors; hinge side for single door)
+  const pocketSlotW = Math.min(0.15, w * 0.07);
+  const hasLeftPocket = doorCount >= 2 || el.hingeSide !== 'right';
+  const hasRightPocket = doorCount >= 2 || el.hingeSide === 'right';
+  const leftSlot = hasLeftPocket ? pocketSlotW : 0;
+  const rightSlot = hasRightPocket ? pocketSlotW : 0;
+
+  const innerBayH = Math.max(0.5, bayH - outerT * 2);
+  const innerBayCy = bayBottomY + outerT + innerBayH / 2;
+  const innerD = Math.max(0.4, d - outerT - 0.06);
+  const innerZ = -d / 2 + outerT + innerD / 2;
+
+  // Inner warm-wood side partitions separating pocket channels from usable interior bay
+  const innerLeftX = -w / 2 + outerT + leftSlot + (hasLeftPocket ? innerT : 0);
+  const innerRightX = w / 2 - outerT - rightSlot - (hasRightPocket ? innerT : 0);
+  const innerW = Math.max(0.4, innerRightX - innerLeftX);
+  const innerCx = (innerLeftX + innerRightX) / 2;
+
+  if (hasLeftPocket) {
+    const leftPart = makeBox(innerT, innerBayH, innerD, bank.cabinetInterior, bank.edgeLine, false, false);
+    leftPart.position.set(innerLeftX - innerT / 2, innerBayCy, innerZ);
+    parent.add(leftPart);
+    // Subtle dark recessed backing inside the pocket channel
+    const slotBack = makeBox(leftSlot, innerBayH, 0.04, bank.toeKick, bank.edgeLine, false, false);
+    slotBack.position.set(-w / 2 + outerT + leftSlot / 2, innerBayCy, -d / 2 + outerT + 0.02);
+    parent.add(slotBack);
+  }
+  if (hasRightPocket) {
+    const rightPart = makeBox(innerT, innerBayH, innerD, bank.cabinetInterior, bank.edgeLine, false, false);
+    rightPart.position.set(innerRightX + innerT / 2, innerBayCy, innerZ);
+    parent.add(rightPart);
+    const slotBack = makeBox(rightSlot, innerBayH, 0.04, bank.toeKick, bank.edgeLine, false, false);
+    slotBack.position.set(w / 2 - outerT - rightSlot / 2, innerBayCy, -d / 2 + outerT + 0.02);
+    parent.add(slotBack);
+  }
+
+  // Warm wood interior ceiling & floor liner inside usable bay
+  const innerFloor = makeBox(innerW, 0.04, innerD, bank.cabinetInterior, bank.edgeLine, false, false);
+  innerFloor.position.set(innerCx, bayBottomY + outerT + 0.02, innerZ);
+  parent.add(innerFloor);
+
+  // Interior Counter / Appliance Shelf + Lower Wooden Roll-Out Drawers + Upper Shelves
+  const defaultCounterIn = isTall && el.elevation === 0 ? 34 : 0;
+  const counterIn = ic?.counterHeight !== undefined ? ic.counterHeight : defaultCounterIn;
+  const shelfCount = ic?.shelves !== undefined ? ic.shelves : isTall ? 2 : 1;
+  const rolloutCount = ic?.rolloutDrawers !== undefined ? ic.rolloutDrawers : isTall && counterIn > 0 ? 4 : 0;
+  const rolloutCols = ic?.rolloutColumns ?? 1;
+
+  let upperZoneBottomY = bayBottomY + outerT + 0.04;
+  if (counterIn > 0 && bayH > 2.2) {
+    // Counter deck relative to cabinet bottom (e.g. 34" AFF when elevation=0)
+    const counterY = Math.max(
+      bayBottomY + outerT + 0.5,
+      Math.min(bayTopY - outerT - 1.1, counterIn * IN_TO_FT)
+    );
+    const deckT = 0.11;
+    const deck = makeBox(innerW, deckT, innerD, bank.shelf, bank.edgeLine, false);
+    deck.position.set(innerCx, counterY - deckT / 2, innerZ);
+    parent.add(deck);
+
+    // Lower wooden roll-out drawers with curved finger-scoop cutouts
+    if (rolloutCount > 0) {
+      const zoneBot = bayBottomY + outerT + 0.05;
+      const zoneTop = counterY - deckT - 0.05;
+      const zoneH = zoneTop - zoneBot;
+      if (zoneH > 0.35) {
+        const divT = rolloutCols === 2 ? 0.055 : 0;
+        if (rolloutCols === 2) {
+          const midDiv = makeBox(divT, zoneH, innerD - 0.06, bank.cabinetInterior, bank.edgeLine, false, false);
+          midDiv.position.set(innerCx, (zoneBot + zoneTop) / 2, innerZ - 0.02);
+          parent.add(midDiv);
+        }
+        const colW = (innerW - divT * (rolloutCols - 1)) / rolloutCols;
+        const rowGap = 0.07;
+        const rowH = Math.max(0.14, (zoneH - rowGap * rolloutCount) / rolloutCount);
+        const trayFrontZ = d / 2 - 0.14;
+        const trayD = Math.max(0.3, innerD - 0.14);
+
+        for (let col = 0; col < rolloutCols; col++) {
+          const colCx =
+            rolloutCols === 1
+              ? innerCx
+              : innerLeftX + col * (colW + divT) + colW / 2;
+          for (let r = 0; r < rolloutCount; r++) {
+            const ry = zoneTop - rowGap - rowH / 2 - r * (rowH + rowGap);
+            const trayW = Math.max(0.2, colW - 0.08);
+            const front = makeBox(trayW, rowH, 0.055, bank.shelf, bank.edgeLine, false, false);
+            front.position.set(colCx, ry, trayFrontZ);
+            parent.add(front);
+
+            // Subtle dark interior tray cavity behind the top gap
+            const cavity = makeBox(trayW - 0.04, 0.045, trayD * 0.4, bank.toeKick, bank.edgeLine, false, false);
+            cavity.position.set(colCx, ry + rowH / 2 + 0.015, trayFrontZ - trayD * 0.22);
+            parent.add(cavity);
+
+            // Signature dark scoop finger-cutout centered on top edge of each roll-out tray
+            const scoopW = Math.min(0.34, trayW * 0.24);
+            const scoopH = Math.min(0.11, rowH * 0.34);
+            const scoop = makeBox(scoopW, scoopH, 0.062, bank.darkGlass, bank.edgeLine, false, false);
+            scoop.position.set(colCx, ry + rowH / 2 - scoopH / 2 + 0.004, trayFrontZ + 0.002);
+            parent.add(scoop);
+          }
+        }
+      }
+    }
+
+    // Leave generous vertical alcove right above the counter shelf for espresso machine / microwave
+    const availAbove = bayTopY - outerT - counterY;
+    upperZoneBottomY = counterY + Math.min(1.65, availAbove * 0.44);
+  } else {
+    // Countertop appliance garage: leave ~16" open at bottom for countertop appliances
+    upperZoneBottomY = bayBottomY + outerT + Math.min(1.4, innerBayH * 0.42);
+  }
+
+  // Upper adjustable warm-wood shelves inside the bay
+  const upperAvailH = bayTopY - outerT - upperZoneBottomY;
+  if (shelfCount > 0 && upperAvailH > 0.35) {
+    const shelfD = Math.max(0.3, innerD - 0.08);
+    const shelfZ = -d / 2 + outerT + shelfD / 2;
+    for (let s = 0; s < shelfCount; s++) {
+      const frac = shelfCount === 1 ? 0.35 : s / shelfCount;
+      const sy = upperZoneBottomY + upperAvailH * frac;
+      if (sy < bayTopY - outerT - 0.25) {
+        const shelf = makeBox(innerW, 0.06, shelfD, bank.shelf, bank.edgeLine, false, false);
+        shelf.position.set(innerCx, sy, shelfZ);
+        parent.add(shelf);
+      }
+    }
+  }
+
+  // Optional warm interior LED lighting strip at the top ceiling of the pocket bay
+  if (el.interiorLight) {
+    const strip = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(0.2, innerW - 0.2), 0.03, 0.08),
+      bank.lightGlow
+    );
+    strip.position.set(innerCx, bayTopY - outerT - 0.025, d * 0.14);
+    parent.add(strip);
+  }
+
+  // Retractable Pocket Doors (closed flush across bay OR pivoted 90° and slid into side pocket channels!)
+  const gap = 0.03;
+  const doorH = Math.max(0.3, bayH - gap * 2);
+  const doorCy = bayBottomY + bayH / 2;
+  const doorSpans = computeFrontSegments(Math.max(0.3, w - gap * 2), doorCount, el.doorWidths);
+
+  let cursorX = -w / 2 + gap;
+  doorSpans.forEach((dw, idx) => {
+    const cx = cursorX + dw / 2;
+    cursorX += dw;
+    const leafW = Math.max(0.12, dw - gap);
+    const isLeftLeaf = doorCount >= 2 ? idx === 0 : el.hingeSide !== 'right';
+
+    // Build door leaf centered at local (0, 0, 0) with front face at local +Z
+    const leafGroup = new THREE.Group();
+    leafGroup.name = `pocket-door-${idx}`;
+    buildSingleDoorFront(
+      leafGroup,
+      0,
+      0,
+      0,
+      1,
+      leafW,
+      doorH,
+      doorStyle === 'open' ? 'shaker' : doorStyle,
+      cabMat,
+      bank,
+      addEdges
+    );
+
+    const pullOffset = isLeftLeaf ? leafW * 0.38 : -leafW * 0.38;
+    const pullY = isTall ? -doorH * 0.05 : 0;
+    const pull = makeBox(
+      0.035,
+      Math.min(0.55, doorH * 0.14),
+      0.055,
+      bank.hardware,
+      bank.edgeLine,
+      false,
+      false
+    );
+    pull.position.set(pullOffset, pullY, 0.065 + 0.045);
+    leafGroup.add(pull);
+
+    if (!isOpen) {
+      // Closed: flush across the cabinet front
+      leafGroup.position.set(cx, doorCy, d / 2);
+    } else {
+      // Open: pivoted 90° and retracted back into the left/right pocket channel!
+      // Front edge protrudes slightly (~2.5"+) so door edge & vertical pull remain visibly accessible
+      const slotCenterX = isLeftLeaf
+        ? -w / 2 + outerT + pocketSlotW * 0.55
+        : w / 2 - outerT - pocketSlotW * 0.55;
+      const protrude = Math.max(0.22, leafW - (d - outerT - 0.12));
+      const leafCenterZ = d / 2 + protrude - leafW / 2;
+      leafGroup.rotation.y = isLeftLeaf ? -Math.PI / 2 : Math.PI / 2;
+      leafGroup.position.set(slotCenterX, doorCy, leafCenterZ);
+    }
+
+    parent.add(leafGroup);
+  });
+}
+
 function addCabinetFaceDetails(
   parent: THREE.Group,
   faceZ: number,
@@ -1065,13 +1378,16 @@ function addCabinetFaceDetails(
   faceCfg: ReturnType<typeof resolveElementFaceConfig>,
   panelMat: THREE.Material,
   bank: MaterialBank,
-  addEdges: boolean
+  addEdges: boolean,
+  isOpen = false,
+  cabinetDepth = 2.0
 ) {
   const panelThick = 0.065;
   const gap = 0.03;
   const zPos = faceZ + faceDir * (panelThick / 2);
   const pullZ = faceZ + faceDir * (panelThick + 0.05);
   const doorStyle: DoorStyle = faceCfg.doorStyle ?? 'shaker';
+  const drawerPullOut = isOpen ? Math.min(0.62, cabinetDepth * 0.34) : 0;
 
   if (faceCfg.style === 'plain_panel') {
     const panel = makeBox(
@@ -1135,9 +1451,12 @@ function addCabinetFaceDetails(
       faceCfg.drawerHeights
     );
     let cursorTopY = bodyBottomY + bodyH;
-    for (const dh of spans) {
+    spans.forEach((dh, dIdx) => {
       const centerY = cursorTopY - dh / 2;
       cursorTopY -= dh;
+      // Stagger open drawers subtly so top drawers pull slightly further than bottom
+      const shift = isOpen ? drawerPullOut * (1 - dIdx * 0.12) : 0;
+      const frontZ = zPos + faceDir * shift;
 
       const front = makeBox(
         Math.max(0.08, w - gap * 2),
@@ -1148,8 +1467,21 @@ function addCabinetFaceDetails(
         addEdges,
         false
       );
-      front.position.set(0, centerY, zPos);
+      front.position.set(0, centerY, frontZ);
       parent.add(front);
+
+      if (shift > 0.05) {
+        buildOpenDrawerBox(
+          parent,
+          w,
+          Math.max(0.12, dh - gap * 2),
+          shift + 0.12,
+          centerY,
+          frontZ - faceDir * (panelThick / 2),
+          faceDir,
+          bank
+        );
+      }
 
       const pull = makeBox(
         Math.min(0.55, w * 0.35),
@@ -1160,9 +1492,9 @@ function addCabinetFaceDetails(
         false,
         false
       );
-      pull.position.set(0, centerY, pullZ);
+      pull.position.set(0, centerY, pullZ + faceDir * shift);
       parent.add(pull);
-    }
+    });
     return;
   }
 
@@ -1185,6 +1517,9 @@ function addCabinetFaceDetails(
     for (const dh of topDrawerHeights) {
       const cy = cursorTopY - dh / 2;
       cursorTopY -= dh;
+      const shift = isOpen ? drawerPullOut * 0.85 : 0;
+      const frontZ = zPos + faceDir * shift;
+
       const front = makeBox(
         Math.max(0.08, w - gap * 2),
         Math.max(0.08, dh - gap * 2),
@@ -1194,8 +1529,21 @@ function addCabinetFaceDetails(
         addEdges,
         false
       );
-      front.position.set(0, cy, zPos);
+      front.position.set(0, cy, frontZ);
       parent.add(front);
+
+      if (shift > 0.05) {
+        buildOpenDrawerBox(
+          parent,
+          w,
+          Math.max(0.12, dh - gap * 2),
+          shift + 0.12,
+          cy,
+          frontZ - faceDir * (panelThick / 2),
+          faceDir,
+          bank
+        );
+      }
 
       const pull = makeBox(
         Math.min(0.5, w * 0.32),
@@ -1206,7 +1554,7 @@ function addCabinetFaceDetails(
         false,
         false
       );
-      pull.position.set(0, cy, pullZ);
+      pull.position.set(0, cy, pullZ + faceDir * shift);
       parent.add(pull);
     }
 
@@ -1221,14 +1569,57 @@ function addCabinetFaceDetails(
     doorSpans.forEach((dw, idx) => {
       const cx = cursorX + dw / 2;
       cursorX += dw;
+      const leafW = Math.max(0.08, dw - gap);
+      const leafH = Math.max(0.15, doorAreaH - gap * 2);
+      const hingedOnRight =
+        doorSpans.length >= 2 ? idx % 2 === 1 : faceCfg.hingeSide === 'right';
+
+      if (isOpen && doorStyle !== 'open') {
+        // Swing door cleanly open (~95 deg) around its outer hinge edge
+        const pivot = new THREE.Group();
+        const hingeX = hingedOnRight ? cx + leafW / 2 : cx - leafW / 2;
+        pivot.position.set(hingeX, doorCenterY, faceZ);
+        const swingAngle = (hingedOnRight ? 1 : -1) * faceDir * (Math.PI * 0.53);
+        pivot.rotation.y = swingAngle;
+
+        const localCx = hingedOnRight ? -leafW / 2 : leafW / 2;
+        buildSingleDoorFront(
+          pivot,
+          localCx,
+          0,
+          0,
+          faceDir,
+          leafW,
+          leafH,
+          doorStyle,
+          panelMat,
+          bank,
+          addEdges
+        );
+        const pullOffset = hingedOnRight ? -leafW * 0.38 : leafW * 0.38;
+        const pull = makeBox(
+          0.035,
+          Math.min(0.45, doorAreaH * 0.22),
+          0.04,
+          bank.hardware,
+          bank.edgeLine,
+          false,
+          false
+        );
+        pull.position.set(localCx + pullOffset, doorAreaH * 0.2, faceDir * (panelThick + 0.05));
+        pivot.add(pull);
+        parent.add(pivot);
+        return;
+      }
+
       buildSingleDoorFront(
         parent,
         cx,
         doorCenterY,
         faceZ,
         faceDir,
-        Math.max(0.08, dw - gap),
-        Math.max(0.15, doorAreaH - gap * 2),
+        leafW,
+        leafH,
         doorStyle,
         panelMat,
         bank,
@@ -1236,14 +1627,7 @@ function addCabinetFaceDetails(
       );
 
       if (doorStyle !== 'open') {
-        const pullOffset =
-          doorSpans.length >= 2
-            ? idx % 2 === 0
-              ? dw * 0.38
-              : -dw * 0.38
-            : faceCfg.hingeSide === 'right'
-              ? -dw * 0.38
-              : dw * 0.38;
+        const pullOffset = hingedOnRight ? -dw * 0.38 : dw * 0.38;
         const pull = makeBox(
           0.035,
           Math.min(0.45, doorAreaH * 0.22),
@@ -1577,7 +1961,8 @@ function buildElement3D(
   addEdges: boolean,
   isSelected: boolean,
   style: RenderStyle3D,
-  customModelSlots: CustomModelSlot[]
+  customModelSlots: CustomModelSlot[],
+  doorOverride: DoorStateOverride3D = 'auto'
 ): THREE.Group {
   const group = new THREE.Group();
   const fp = getElementFootprint(el);
@@ -2234,11 +2619,36 @@ function buildElement3D(
 
   const boxH = Math.max(0.15, h - toeH - ctH);
   const doorStyle = el.doorStyle ?? 'shaker';
+  const isOpen =
+    doorOverride === 'open'
+      ? true
+      : doorOverride === 'closed'
+        ? false
+        : Boolean(el.doorsOpen);
+
+  // Retractable Pocket-Door Cabinet (coffee bar / breakfast pantry / countertop appliance garage)
+  if (el.doorMechanism === 'pocket' && el.doors > 0 && el.type !== 'oven_tall' && el.type !== 'wine_cooler') {
+    buildPocketDoorCabinet3D(group, el, w, boxH, d, toeH, cabMat, bank, addEdges, isOpen);
+    if (hasCounter) {
+      const oh = el.overhang ?? { front: 1.5, back: 0, left: 0, right: 0 };
+      const ctW = (el.width + oh.left + oh.right) * IN_TO_FT;
+      const ctD = (el.depth + oh.front + oh.back) * IN_TO_FT;
+      const ctShiftX = ((oh.right - oh.left) / 2) * IN_TO_FT;
+      const ctShiftZ = ((oh.front - oh.back) / 2) * IN_TO_FT;
+      const ctMat = isIsland ? bank.islandCountertop : bank.countertop;
+      const slab = makeBox(ctW, ctH, ctD, ctMat, bank.edgeLine, addEdges);
+      slab.position.set(ctShiftX, h - ctH / 2, ctShiftZ);
+      group.add(slab);
+    }
+    return finalize();
+  }
+
   const isDisplayCabinet =
     doorStyle === 'glass' ||
     doorStyle === 'reeded_glass' ||
     doorStyle === 'mullion_glass' ||
-    doorStyle === 'open';
+    doorStyle === 'open' ||
+    (isOpen && el.doors > 0 && el.type !== 'oven_tall' && el.type !== 'wine_cooler');
 
   if (isDisplayCabinet) {
     buildHollowDisplayCarcass(
@@ -2327,7 +2737,7 @@ function buildElement3D(
     return finalize();
   }
 
-  // Front face doors/drawers (unequal heights/widths + shaker/glass/reeded-glass!)
+  // Front face doors/drawers (unequal heights/widths + shaker/glass/reeded-glass + open/closed state!)
   const frontFaceCfg = resolveElementFaceConfig(el, 'front');
   const frontBodyH = Math.max(0.15, boxH - cooktopApronH);
   addCabinetFaceDetails(
@@ -2340,7 +2750,9 @@ function buildElement3D(
     frontFaceCfg,
     cabMat,
     bank,
-    addEdges
+    addEdges,
+    isOpen,
+    d
   );
 
   // Independent Island / Peninsula Back Face
@@ -2356,7 +2768,9 @@ function buildElement3D(
       backFaceCfg,
       cabMat,
       bank,
-      addEdges
+      addEdges,
+      isOpen,
+      d
     );
   }
 
@@ -2370,7 +2784,8 @@ export function buildKitchenScene(
   option: DesignOption,
   style: RenderStyle3D,
   mood: LightingMood3D,
-  selectedElementId?: string
+  selectedElementId?: string,
+  doorOverride: DoorStateOverride3D = 'auto'
 ): BuiltKitchenScene {
   const root = new THREE.Group();
   const bank = createMaterialBank(option, style);
@@ -2483,7 +2898,8 @@ export function buildKitchenScene(
       addEdges,
       Boolean(selectedElementId && selectedElementId === el.id),
       style,
-      customModelSlots
+      customModelSlots,
+      doorOverride
     );
     root.add(elGroup);
     selectableMeshes.push(elGroup);

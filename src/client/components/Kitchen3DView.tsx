@@ -5,6 +5,8 @@ import {
   Armchair,
   Box,
   Compass,
+  DoorClosed,
+  DoorOpen,
   Eye,
   Footprints,
   Lightbulb,
@@ -23,6 +25,7 @@ import {
   buildKitchenScene,
   IN_TO_FT,
   type BuiltKitchenScene,
+  type DoorStateOverride3D,
   type LightingMood3D,
   type RenderStyle3D,
 } from '../three/buildKitchenScene';
@@ -82,6 +85,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   const [smartCutaway, setSmartCutaway] = useState<boolean>(true);
   const [showMepLights, setShowMepLights] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(false);
+  const [doorOverride, setDoorOverride] = useState<DoorStateOverride3D>('auto');
   const [showEmptyLabelHint, setShowEmptyLabelHint] = useState<boolean>(false);
   const [joystickUi, setJoystickUi] = useState<{ active: boolean; knobX: number; knobY: number }>({
     active: false,
@@ -118,6 +122,21 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     () => option.elements.some((e) => e.category === 'furniture'),
     [option.elements]
   );
+  const customOpenCount = useMemo(
+    () => option.elements.filter((e) => e.doorsOpen).length,
+    [option.elements]
+  );
+  const customOpenCountRef = useRef<number>(customOpenCount);
+  customOpenCountRef.current = customOpenCount;
+
+  const cycleDoorOverride = useCallback(() => {
+    setDoorOverride((prev) => {
+      if (customOpenCountRef.current > 0) {
+        return prev === 'auto' ? 'open' : prev === 'open' ? 'closed' : 'auto';
+      }
+      return prev === 'open' ? 'auto' : 'open';
+    });
+  }, []);
   const labeledElements = useMemo(
     () =>
       option.elements
@@ -491,6 +510,11 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
         });
         return;
       }
+      if (k === 'o' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        cycleDoorOverride();
+        return;
+      }
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
         keysRef.current.add(k);
         if (cameraModeRef.current === 'walk') {
@@ -784,7 +808,14 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     }
 
     const selectedElId = selection?.kind === 'element' ? selection.id : undefined;
-    const built = buildKitchenScene(project, option, renderStyle, lightingMood, selectedElId);
+    const built = buildKitchenScene(
+      project,
+      option,
+      renderStyle,
+      lightingMood,
+      selectedElId,
+      doorOverride
+    );
     builtRef.current = built;
     scene.add(built.root);
 
@@ -837,7 +868,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [project, option, renderStyle, lightingMood, selection]);
+  }, [project, option, renderStyle, lightingMood, selection, doorOverride]);
 
   const presets: Array<{ id: ViewPreset; label: string }> = [
     { id: 'dollhouse', label: 'Dollhouse' },
@@ -1048,6 +1079,34 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
                 <span>Evening</span>
               </>
             )}
+          </button>
+
+          {/* Open / Closed Cabinet Doors Toggle (O) */}
+          <button
+            onClick={cycleDoorOverride}
+            title="Toggle cabinet doors Open / Closed (O)"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border shadow-xl transition ${
+              doorOverride === 'open'
+                ? 'bg-[#131820]/95 border-amber-400/80 text-amber-300'
+                : doorOverride === 'auto' && customOpenCount > 0
+                  ? 'bg-[#131820]/95 border-sky-400/70 text-sky-200'
+                  : 'bg-[#131820]/95 border-slate-700/80 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {doorOverride === 'open' || (doorOverride === 'auto' && customOpenCount > 0) ? (
+              <DoorOpen className="w-3.5 h-3.5" />
+            ) : (
+              <DoorClosed className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {doorOverride === 'open'
+                ? 'Doors: Open'
+                : doorOverride === 'closed'
+                  ? 'Doors: Closed'
+                  : customOpenCount > 0
+                    ? `Doors (${customOpenCount} open)`
+                    : 'Doors: Closed'}
+            </span>
           </button>
 
           {/* Floating 3D Cabinet Purpose Labels Toggle */}

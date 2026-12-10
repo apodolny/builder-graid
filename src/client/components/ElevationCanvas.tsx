@@ -695,6 +695,261 @@ const SingleElevationSvg: React.FC<{
             : rw + 1;
         const backOverhangDepth = isBackFace ? (el.overhang?.back ?? 0) : 0;
 
+        // Retractable Pocket-Door Cabinet Elevation (shows open interior coffee-bar/pantry or closed pocket doors)
+        if (el.doorMechanism === 'pocket' && !isBackFace && el.doors > 0) {
+          const ic = el.interiorConfig;
+          const isTallCab = el.category === 'tall_cabinet' || rh >= 60;
+          const rawBridgeH = ic?.upperBridgeHeight ?? 0;
+          const bridgeH = rawBridgeH >= 4 ? Math.min(bodyH * 0.42, rawBridgeH) : 0;
+          const bayY = bodyY + bridgeH;
+          const bayH = Math.max(8, bodyH - bridgeH);
+          const slotW = Math.min(2.6, rw * 0.085);
+          const innerX = rx + slotW + 0.7;
+          const innerW = Math.max(6, rw - (slotW + 0.7) * 2);
+          const defaultCounterIn = isTallCab && pe.bottom === 0 ? 34 : 0;
+          const counterIn = ic?.counterHeight !== undefined ? ic.counterHeight : defaultCounterIn;
+          const shelfCount = ic?.shelves !== undefined ? ic.shelves : isTallCab ? 2 : 1;
+          const rolloutCount =
+            ic?.rolloutDrawers !== undefined ? ic.rolloutDrawers : isTallCab && counterIn > 0 ? 4 : 0;
+          const rolloutCols = ic?.rolloutColumns ?? 1;
+
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              {/* Outer carcass */}
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={rh}
+                fill="#f8fafc"
+                stroke={isSelected ? '#d97706' : '#1e293b'}
+                strokeWidth={isSelected ? 1.3 : 0.75}
+              />
+              {/* Toe-kick */}
+              {toeH > 0 && (
+                <rect
+                  x={rx}
+                  y={ry + rh - toeH}
+                  width={rw}
+                  height={toeH}
+                  fill="#cbd5e1"
+                  stroke="#64748b"
+                  strokeWidth={0.45}
+                />
+              )}
+              {/* Optional closed upper bridge section */}
+              {bridgeH > 0 && (
+                <g>
+                  <rect
+                    x={rx + 0.8}
+                    y={bodyY + 0.8}
+                    width={Math.max(4, rw / 2 - 1.2)}
+                    height={Math.max(3, bridgeH - 1.6)}
+                    fill="#ffffff"
+                    stroke="#475569"
+                    strokeWidth={0.5}
+                  />
+                  <rect
+                    x={rx + rw / 2 + 0.4}
+                    y={bodyY + 0.8}
+                    width={Math.max(4, rw / 2 - 1.2)}
+                    height={Math.max(3, bridgeH - 1.6)}
+                    fill="#ffffff"
+                    stroke="#475569"
+                    strokeWidth={0.5}
+                  />
+                </g>
+              )}
+
+              {el.doorsOpen ? (
+                /* Open Pocket-Door Cutaway Interior */
+                <g>
+                  {/* Warm wood interior back */}
+                  <rect
+                    x={innerX}
+                    y={bayY + 0.8}
+                    width={innerW}
+                    height={Math.max(4, bayH - 1.6)}
+                    fill="#f5ebd8"
+                    stroke="#a88b67"
+                    strokeWidth={0.5}
+                  />
+                  {/* Left & right retracted pocket doors */}
+                  <rect
+                    x={rx + 0.6}
+                    y={bayY + 0.8}
+                    width={slotW}
+                    height={Math.max(4, bayH - 1.6)}
+                    fill="#cbd5e1"
+                    stroke="#334155"
+                    strokeWidth={0.55}
+                  />
+                  <rect
+                    x={rx + rw - slotW - 0.6}
+                    y={bayY + 0.8}
+                    width={slotW}
+                    height={Math.max(4, bayH - 1.6)}
+                    fill="#cbd5e1"
+                    stroke="#334155"
+                    strokeWidth={0.55}
+                  />
+                  {/* Interior counter shelf + lower roll-out drawers + upper shelves */}
+                  {(() => {
+                    const bayBotSvgY = bayY + bayH - 0.8;
+                    const bayTopSvgY = bayY + 0.8;
+                    const counterSvgY =
+                      counterIn > 0
+                        ? Math.max(
+                            bayTopSvgY + 12,
+                            Math.min(bayBotSvgY - 6, ry + rh - counterIn)
+                          )
+                        : null;
+                    const rolloutEls: React.ReactNode[] = [];
+                    if (counterSvgY !== null && rolloutCount > 0) {
+                      const zTop = counterSvgY + 1.5;
+                      const zBot = bayBotSvgY - 0.8;
+                      const zH = zBot - zTop;
+                      if (zH > 5) {
+                        const colW = (innerW - (rolloutCols === 2 ? 1.2 : 0)) / rolloutCols;
+                        const rowGap = 0.8;
+                        const rowH = Math.max(2, (zH - rowGap * rolloutCount) / rolloutCount);
+                        for (let col = 0; col < rolloutCols; col++) {
+                          const cx = innerX + col * (colW + 1.2) + 0.5;
+                          const tw = Math.max(2, colW - 1);
+                          for (let r = 0; r < rolloutCount; r++) {
+                            const rTop = zTop + rowGap + r * (rowH + rowGap);
+                            rolloutEls.push(
+                              <g key={`ro-${col}-${r}`}>
+                                <rect
+                                  x={cx}
+                                  y={rTop}
+                                  width={tw}
+                                  height={rowH}
+                                  fill="#e7d7bf"
+                                  stroke="#785a38"
+                                  strokeWidth={0.45}
+                                />
+                                <rect
+                                  x={cx + tw / 2 - Math.min(2.2, tw * 0.14)}
+                                  y={rTop}
+                                  width={Math.min(4.4, tw * 0.28)}
+                                  height={Math.min(1.2, rowH * 0.35)}
+                                  fill="#475569"
+                                />
+                              </g>
+                            );
+                          }
+                        }
+                      }
+                    }
+                    const shelfEls: React.ReactNode[] = [];
+                    const upperBotY =
+                      counterSvgY !== null
+                        ? counterSvgY - Math.min(18, (counterSvgY - bayTopSvgY) * 0.44)
+                        : bayBotSvgY - Math.min(16, bayH * 0.42);
+                    const availH = upperBotY - bayTopSvgY;
+                    if (shelfCount > 0 && availH > 4) {
+                      for (let s = 0; s < shelfCount; s++) {
+                        const frac = shelfCount === 1 ? 0.55 : (s + 0.6) / (shelfCount + 0.4);
+                        const sy = bayTopSvgY + availH * frac;
+                        shelfEls.push(
+                          <rect
+                            key={`sh-${s}`}
+                            x={innerX}
+                            y={sy}
+                            width={innerW}
+                            height={0.9}
+                            fill="#d6bfa0"
+                            stroke="#785a38"
+                            strokeWidth={0.35}
+                          />
+                        );
+                      }
+                    }
+                    return (
+                      <>
+                        {counterSvgY !== null && (
+                          <rect
+                            x={innerX}
+                            y={counterSvgY}
+                            width={innerW}
+                            height={1.4}
+                            fill="#d6bfa0"
+                            stroke="#57534e"
+                            strokeWidth={0.5}
+                          />
+                        )}
+                        {rolloutEls}
+                        {shelfEls}
+                      </>
+                    );
+                  })()}
+                </g>
+              ) : (
+                /* Closed Pocket Doors */
+                <g>
+                  {Array.from({ length: Math.min(2, el.doors) }).map((_, di) => {
+                    const count = Math.min(2, el.doors);
+                    const dw = (rw - 1.6) / count;
+                    const dx = rx + 0.8 + di * dw;
+                    return (
+                      <rect
+                        key={`pdc-${di}`}
+                        x={dx + 0.3}
+                        y={bayY + 0.8}
+                        width={Math.max(4, dw - 0.6)}
+                        height={Math.max(4, bayH - 1.6)}
+                        fill="#ffffff"
+                        stroke="#334155"
+                        strokeWidth={0.55}
+                      />
+                    );
+                  })}
+                  {/* Dashed vertical pocket channel indicator lines */}
+                  <line
+                    x1={rx + slotW}
+                    y1={bayY + 1}
+                    x2={rx + slotW}
+                    y2={bayY + bayH - 1}
+                    stroke="#64748b"
+                    strokeWidth={0.4}
+                    strokeDasharray="2 1.5"
+                  />
+                  <line
+                    x1={rx + rw - slotW}
+                    y1={bayY + 1}
+                    x2={rx + rw - slotW}
+                    y2={bayY + bayH - 1}
+                    stroke="#64748b"
+                    strokeWidth={0.4}
+                    strokeDasharray="2 1.5"
+                  />
+                </g>
+              )}
+
+              <text
+                x={rx + rw / 2}
+                y={ry + rh - toeH - 2}
+                textAnchor="middle"
+                fontSize={3}
+                fontFamily="ui-monospace, monospace"
+                fontWeight={700}
+                fill={isSelected ? '#b45309' : '#334155'}
+              >
+                {el.code} · PKT
+              </text>
+            </g>
+          );
+        }
+
         const fill =
           el.category === 'appliance'
             ? '#e2e8f0'

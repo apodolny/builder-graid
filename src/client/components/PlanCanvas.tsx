@@ -810,8 +810,8 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
                     strokeWidth={0.5}
                   />
 
-                  {/* Tall cabinet diagonal X architectural symbol */}
-                  {el.category === 'tall_cabinet' && (
+                  {/* Tall cabinet diagonal X architectural symbol (skip X on open pocket-door pantries so pocket channels read cleanly) */}
+                  {el.category === 'tall_cabinet' && el.doorMechanism !== 'pocket' && (
                     <>
                       <line
                         x1={fp.x}
@@ -831,6 +831,75 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
                       />
                     </>
                   )}
+
+                  {/* Pocket-door channels & retracted door leaves in 2D plan */}
+                  {el.doorMechanism === 'pocket' && el.doors > 0 && (() => {
+                    const isVert = el.rotation === 90 || el.rotation === 270;
+                    const slotInset = 2.2;
+                    const protrude = el.doorsOpen ? 2.5 : 0;
+                    const fdx = fp.frontDir.dx;
+                    const fdy = fp.frontDir.dy;
+                    const slots = isVert
+                      ? [
+                          { x1: fp.x + 1, y1: fp.y + slotInset, x2: fp.x + fp.w - 1, y2: fp.y + slotInset },
+                          { x1: fp.x + 1, y1: fp.y + fp.h - slotInset, x2: fp.x + fp.w - 1, y2: fp.y + fp.h - slotInset },
+                        ]
+                      : [
+                          { x1: fp.x + slotInset, y1: fp.y + 1, x2: fp.x + slotInset, y2: fp.y + fp.h - 1 },
+                          { x1: fp.x + fp.w - slotInset, y1: fp.y + 1, x2: fp.x + fp.w - slotInset, y2: fp.y + fp.h - 1 },
+                        ];
+                    return (
+                      <g pointerEvents="none">
+                        {slots.map((s, si) => (
+                          <line
+                            key={`pkt-${si}`}
+                            x1={s.x1 + (fdx < 0 ? -protrude : 0)}
+                            y1={s.y1 + (fdy < 0 ? -protrude : 0)}
+                            x2={s.x2 + (fdx > 0 ? protrude : 0)}
+                            y2={s.y2 + (fdy > 0 ? protrude : 0)}
+                            stroke={el.doorsOpen ? '#0284c7' : '#64748b'}
+                            strokeWidth={el.doorsOpen ? 1.1 : 0.6}
+                            strokeDasharray={el.doorsOpen ? undefined : '2 1.5'}
+                          />
+                        ))}
+                      </g>
+                    );
+                  })()}
+
+                  {/* Open hinged cabinet doors architectural swing indicator in 2D plan */}
+                  {el.doorsOpen && el.doors > 0 && el.doorMechanism !== 'pocket' && (() => {
+                    const fdx = fp.frontDir.dx;
+                    const fdy = fp.frontDir.dy;
+                    const doorCount = Math.min(2, el.doors);
+                    const leafLen = Math.min(18, (el.width / doorCount) * 0.92);
+                    const isHoriz = el.rotation === 0 || el.rotation === 180;
+                    const baseEdgeY = el.rotation === 0 ? fp.y + fp.h : fp.y;
+                    const baseEdgeX = el.rotation === 90 ? fp.x : fp.x + fp.w;
+                    const hinges =
+                      doorCount >= 2
+                        ? isHoriz
+                          ? [{ x: fp.x + 0.5, y: baseEdgeY }, { x: fp.x + fp.w - 0.5, y: baseEdgeY }]
+                          : [{ x: baseEdgeX, y: fp.y + 0.5 }, { x: baseEdgeX, y: fp.y + fp.h - 0.5 }]
+                        : isHoriz
+                          ? [{ x: el.hingeSide === 'right' ? fp.x + fp.w - 0.5 : fp.x + 0.5, y: baseEdgeY }]
+                          : [{ x: baseEdgeX, y: el.hingeSide === 'right' ? fp.y + fp.h - 0.5 : fp.y + 0.5 }];
+                    return (
+                      <g pointerEvents="none">
+                        {hinges.map((h, hi) => (
+                          <line
+                            key={`open-${hi}`}
+                            x1={h.x}
+                            y1={h.y}
+                            x2={h.x + fdx * leafLen}
+                            y2={h.y + fdy * leafLen}
+                            stroke="#d97706"
+                            strokeWidth={0.9}
+                            strokeDasharray="2.5 1.5"
+                          />
+                        ))}
+                      </g>
+                    );
+                  })()}
 
                   {/* Range / Cooktop burners */}
                   {(el.type === 'range' || el.type === 'cooktop') &&
