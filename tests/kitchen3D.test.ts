@@ -16,7 +16,12 @@ import {
   deriveSeatedEyeHeights,
 } from '../src/client/three/walkthroughCamera';
 import { KitchenElementSchema } from '../src/shared/schema';
-import { buildDiningSetElements, createStarterProject } from '../src/shared/templates';
+import {
+  buildDiningSetElements,
+  createDefaultRoomShell,
+  createStarterProject,
+  generateSpaceOption,
+} from '../src/shared/templates';
 
 describe('3D countertop-only spans', () => {
   it('renders the island stone at its saved height without a protruding cabinet body', () => {
@@ -642,6 +647,62 @@ describe('Custom 3D appliances & external mesh fitting', () => {
       expect(upperOpenBox.max.z / IN_TO_FT).toBeGreaterThan(22);
     } finally {
       openScene.dispose();
+    }
+  });
+
+  it('renders Walk-In Closet 3D scenes with wardrobe towers, rods, shoe racks, and glass-top island', () => {
+    const room = createDefaultRoomShell('closet', 120, 108, 96);
+    const opt = generateSpaceOption(room, 'walk_in_island_closet');
+    const project = {
+      ...createStarterProject(),
+      id: 'test-closet',
+      meta: { ...createStarterProject().meta, name: 'Test Walk-In Closet', spaceType: 'closet' as const },
+      room,
+      activeOptionId: opt.id,
+      options: [opt],
+    };
+
+    const scene = buildKitchenScene(project, opt, 'realistic', 'daylight');
+    try {
+      // Indoor closet has a ceiling slab and built-in wardrobe towers
+      expect(scene.ceilingGroup.children.length).toBeGreaterThan(0);
+      expect(scene.selectableMeshes.length).toBe(opt.elements.length);
+      expect(opt.elements.some((e) => e.type === 'closet_double_hang')).toBe(true);
+      expect(opt.elements.some((e) => e.type === 'closet_island')).toBe(true);
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it('renders Exterior Yard 3D scenes with open sky (no ceiling), cedar fences, and walkable patios/pergolas', () => {
+    const room = createDefaultRoomShell('exterior', 360, 288, 108);
+    const opt = generateSpaceOption(room, 'backyard_patio_lounge');
+    const project = {
+      ...createStarterProject(),
+      id: 'test-yard',
+      meta: { ...createStarterProject().meta, name: 'Test Backyard', spaceType: 'exterior' as const },
+      room,
+      activeOptionId: opt.id,
+      options: [opt],
+    };
+
+    const scene = buildKitchenScene(project, opt, 'realistic', 'evening');
+    try {
+      // Exterior yards must have open sky (no solid ceiling slab)
+      expect(scene.ceilingGroup.children).toHaveLength(0);
+      expect(scene.selectableMeshes.length).toBe(opt.elements.length);
+      // Fire pit emits warm point light glow
+      expect(scene.mepLights.length).toBeGreaterThanOrEqual(1);
+      // Walkable patios, gravel courts, pergolas & shade trees must NOT generate walkthrough floor obstacles
+      const patio = opt.elements.find((e) => e.type === 'patio_paver')!;
+      const hasPatioObstacle = scene.obstacles.some(
+        (ob) =>
+          Math.abs(ob.minX - patio.x * IN_TO_FT) < 0.05 &&
+          Math.abs(ob.maxX - (patio.x + patio.width) * IN_TO_FT) < 0.05
+      );
+      expect(hasPatioObstacle).toBe(false);
+    } finally {
+      scene.dispose();
     }
   });
 });

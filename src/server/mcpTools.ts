@@ -31,6 +31,7 @@ import {
   OpeningTypeSchema,
   OptionMaterialsSchema,
   RotationSchema,
+  SpaceTypeSchema,
   SwingDirectionSchema,
   UnitSystemSchema,
   WaterfallSideSchema,
@@ -53,8 +54,11 @@ import {
 import {
   autoGenerateMep,
   buildDiningSetElements,
+  createDefaultRoomShell,
+  createExteriorWalls,
   createStandardWalls,
   generateKitchenOption,
+  getDefaultLayoutStyle,
   makeId,
   type LayoutStyle,
 } from '../shared/templates.js';
@@ -194,24 +198,40 @@ export function createBuilderGraidMcpServer(
 
   register(
     'create_project',
-    'Create a new Builder Graid kitchen project with room dimensions, persisted unit preference, and optional starter kitchen layout.',
+    'Create a new Builder Graid architectural project (kitchen, walk-in/reach-in closet, or exterior yard/landscaping) with dimensions, unit preference, and starter layout.',
     {
-      name: z.string().min(1).describe('Project title, e.g. "Oak Ave Kitchen Remodel"'),
-      width: DimValueSchema.default(180).describe('Room width (inches or dimension string like "15\'-0\\"" or "4500mm")'),
-      depth: DimValueSchema.default(156).describe('Room depth (inches or dimension string like "13\'-0\\"" or "3900mm")'),
-      ceilingHeight: DimValueSchema.default(96).describe('Ceiling height (default 96" / 8\'-0")'),
+      name: z.string().min(1).describe('Project title, e.g. "Oak Ave Kitchen", "Primary Walk-In Closet", or "Backyard Patio"'),
+      spaceType: SpaceTypeSchema.default('kitchen').describe(
+        'Type of space to design: "kitchen", "closet" (walk-in / reach-in dressing room), or "exterior" (yard / patio / landscaping)'
+      ),
+      width: DimValueSchema.optional().describe('Space width (inches or dimension string; defaults: 168" kitchen, 120" closet, 360" yard)'),
+      depth: DimValueSchema.optional().describe('Space depth (inches or dimension string; defaults: 144" kitchen, 108" closet, 288" yard)'),
+      ceilingHeight: DimValueSchema.optional().describe('Ceiling or house eave height (default 96" indoor, 108" exterior)'),
       units: UnitSystemSchema.default('imperial').describe('Persisted unit preference: "imperial" or "metric"'),
       address: z.string().optional(),
       client: z.string().optional(),
       layoutStyle: z
-        .enum(['l_shape_island', 'u_shape_peninsula', 'galley_pantry', 'single_wall_island', 'empty'])
-        .default('l_shape_island')
-        .describe('Initial starter layout to generate'),
+        .enum([
+          'l_shape_island',
+          'u_shape_peninsula',
+          'galley_pantry',
+          'single_wall_island',
+          'walk_in_u_closet',
+          'walk_in_island_closet',
+          'reach_in_closet',
+          'backyard_patio_lounge',
+          'pool_courtyard',
+          'garden_retreat',
+          'empty',
+        ])
+        .optional()
+        .describe('Initial starter layout to generate (defaults to best starter for the selected spaceType)'),
     },
     (args) => {
-      const w = resolveDim(args.width, args.units) ?? 180;
-      const d = resolveDim(args.depth, args.units) ?? 156;
-      const ch = resolveDim(args.ceilingHeight, args.units) ?? 96;
+      const spaceType = args.spaceType ?? 'kitchen';
+      const w = resolveDim(args.width, args.units);
+      const d = resolveDim(args.depth, args.units);
+      const ch = resolveDim(args.ceilingHeight, args.units);
       const now = new Date().toISOString();
       const slug =
         args.name
@@ -221,33 +241,15 @@ export function createBuilderGraidMcpServer(
           .slice(0, 40) || makeId('proj');
       const id = store.getProject(slug) ? `${slug}-${Date.now().toString(36).slice(-4)}` : slug;
 
-      const room = {
-        width: w,
-        depth: d,
-        ceilingHeight: ch,
-        wallThickness: 4.5,
-        walls: createStandardWalls(w, d, ch),
-        openings: [
-          {
-            id: makeId('open'),
-            wallId: 'wall-north',
-            type: 'window' as const,
-            label: 'Sink Window',
-            offset: Math.round(w * 0.3),
-            width: Math.min(60, Math.round(w * 0.33)),
-            height: 44,
-            sillHeight: 42,
-            swingDirection: 'none' as const,
-          },
-        ],
-      };
+      const room = createDefaultRoomShell(spaceType, w, d, ch);
+      const style = args.layoutStyle ?? getDefaultLayoutStyle(spaceType);
 
       const firstOption: DesignOption =
-        args.layoutStyle === 'empty'
+        style === 'empty'
           ? {
               id: makeId('opt'),
               name: 'Option A — Baseline',
-              summary: 'Empty room shell ready for custom layout.',
+              summary: 'Empty space shell ready for custom layout.',
               finishPalette: {
                 cabinetColor: 'Rift White Oak',
                 countertopMaterial: 'Honed Quartzite (3cm)',
@@ -262,13 +264,14 @@ export function createBuilderGraidMcpServer(
               createdAt: now,
               updatedAt: now,
             }
-          : generateKitchenOption(room, args.layoutStyle as LayoutStyle);
+          : generateKitchenOption(room, style as LayoutStyle);
 
       const project: Project = {
         schemaVersion: 1,
         id,
         meta: {
           name: args.name,
+          spaceType,
           description: '',
           address: args.address ?? '',
           client: args.client ?? '',
@@ -283,7 +286,7 @@ export function createBuilderGraidMcpServer(
         options: [firstOption],
       };
 
-      const saved = store.saveProject(project, 'mcp', `MCP: Created project "${args.name}"`);
+      const saved = store.saveProject(project, 'mcp', `MCP: Created ${spaceType} project "${args.name}"`);
       store.emitUiFocus({
         type: 'ui_focus',
         projectId: saved.id,
@@ -291,7 +294,12 @@ export function createBuilderGraidMcpServer(
         workspace: 'plan',
         toast: `Created project "${saved.meta.name}"`,
       });
-      return jsonResult({ projectId: saved.id, activeOptionId: saved.activeOptionId, units: saved.meta.units });
+      return jsonResult({
+        projectId: saved.id,
+        spaceType: saved.meta.spaceType,
+        activeOptionId: saved.activeOptionId,
+        units: saved.meta.units,
+      });
     }
   );
 
@@ -368,7 +376,12 @@ export function createBuilderGraidMcpServer(
         project.room.ceilingHeight = ch;
         // Update standard perimeter walls while preserving custom interior walls
         const interiorWalls = project.room.walls.filter((wall) => wall.side === 'interior');
-        project.room.walls = [...createStandardWalls(w, d, ch), ...interiorWalls];
+        project.room.walls = [
+          ...(project.meta.spaceType === 'exterior'
+            ? createExteriorWalls(w, d, ch)
+            : createStandardWalls(w, d, ch)),
+          ...interiorWalls,
+        ];
       }
       if (args.name) project.meta.name = args.name;
       if (args.address !== undefined) project.meta.address = args.address;
@@ -425,7 +438,19 @@ export function createBuilderGraidMcpServer(
       name: z.string().min(1),
       summary: z.string().optional(),
       layoutStyle: z
-        .enum(['l_shape_island', 'u_shape_peninsula', 'galley_pantry', 'single_wall_island', 'empty'])
+        .enum([
+          'l_shape_island',
+          'u_shape_peninsula',
+          'galley_pantry',
+          'single_wall_island',
+          'walk_in_u_closet',
+          'walk_in_island_closet',
+          'reach_in_closet',
+          'backyard_patio_lounge',
+          'pool_courtyard',
+          'garden_retreat',
+          'empty',
+        ])
         .default('empty'),
       setActive: z.boolean().default(true),
     },

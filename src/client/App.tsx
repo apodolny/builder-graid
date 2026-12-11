@@ -14,9 +14,15 @@ import {
   type Project,
   type ReviewAnnotation,
   type Rotation,
+  type SpaceType,
   type UnitSystem,
 } from '@shared/schema';
-import { buildDiningSetElements, createStandardWalls, makeId } from '@shared/templates';
+import {
+  buildDiningSetElements,
+  createExteriorWalls,
+  createStandardWalls,
+  makeId,
+} from '@shared/templates';
 import { parseDimension } from '@shared/units';
 import {
   apiAutoGenerateMep,
@@ -77,12 +83,36 @@ export const App: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // New project form state
+  const [npSpaceType, setNpSpaceType] = useState<SpaceType>('kitchen');
   const [npName, setNpName] = useState('Cedar St. Kitchen');
   const [npWidth, setNpWidth] = useState("14'-0\"");
   const [npDepth, setNpDepth] = useState("12'-0\"");
   const [npCeiling, setNpCeiling] = useState("8'-0\"");
   const [npUnits, setNpUnits] = useState<UnitSystem>('imperial');
   const [npStyle, setNpStyle] = useState('l_shape_island');
+
+  const handleSelectNewSpaceType = (nextSpace: SpaceType) => {
+    setNpSpaceType(nextSpace);
+    if (nextSpace === 'closet') {
+      setNpName('Primary Walk-In Closet');
+      setNpWidth("10'-0\"");
+      setNpDepth("9'-0\"");
+      setNpCeiling("8'-0\"");
+      setNpStyle('walk_in_u_closet');
+    } else if (nextSpace === 'exterior') {
+      setNpName('Backyard Patio & Garden');
+      setNpWidth("30'-0\"");
+      setNpDepth("24'-0\"");
+      setNpCeiling("9'-0\"");
+      setNpStyle('backyard_patio_lounge');
+    } else {
+      setNpName('Cedar St. Kitchen');
+      setNpWidth("14'-0\"");
+      setNpDepth("12'-0\"");
+      setNpCeiling("8'-0\"");
+      setNpStyle('l_shape_island');
+    }
+  };
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -438,11 +468,18 @@ export const App: React.FC = () => {
 
   const handleCreateNewProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    const w = parseDimension(npWidth, npUnits) ?? 168;
-    const d = parseDimension(npDepth, npUnits) ?? 144;
-    const ch = parseDimension(npCeiling, npUnits) ?? 96;
+    const w = parseDimension(npWidth, npUnits) ?? (npSpaceType === 'exterior' ? 360 : npSpaceType === 'closet' ? 120 : 168);
+    const d = parseDimension(npDepth, npUnits) ?? (npSpaceType === 'exterior' ? 288 : npSpaceType === 'closet' ? 108 : 144);
+    const ch = parseDimension(npCeiling, npUnits) ?? (npSpaceType === 'exterior' ? 108 : 96);
     const created = await apiCreateProject({
-      name: npName.trim() || 'New Kitchen',
+      name:
+        npName.trim() ||
+        (npSpaceType === 'closet'
+          ? 'New Closet'
+          : npSpaceType === 'exterior'
+            ? 'New Backyard'
+            : 'New Kitchen'),
+      spaceType: npSpaceType,
       width: w,
       depth: d,
       ceilingHeight: ch,
@@ -579,6 +616,7 @@ export const App: React.FC = () => {
         {(workspace === 'plan' || workspace === 'elevations') && (
           <LibrarySidebar
             units={project.meta.units}
+            spaceType={project.meta.spaceType ?? 'kitchen'}
             onAddElement={handleAddElement}
             onOpenCustomAppliance={() => setCustomApplianceOpen(true)}
             onAddDiningSet={handleAddDiningSet}
@@ -759,7 +797,12 @@ export const App: React.FC = () => {
                   width: w,
                   depth: d,
                   ceilingHeight: ch,
-                  walls: [...createStandardWalls(w, d, ch), ...interiors],
+                  walls: [
+                    ...(project.meta.spaceType === 'exterior'
+                      ? createExteriorWalls(w, d, ch)
+                      : createStandardWalls(w, d, ch)),
+                    ...interiors,
+                  ],
                 },
               });
             }}
@@ -869,7 +912,7 @@ export const App: React.FC = () => {
             className="w-full max-w-md bg-[#131820] border border-slate-700 rounded-2xl p-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-100">New Kitchen Project</h2>
+              <h2 className="text-sm font-bold text-slate-100">New Design Project</h2>
               <button
                 type="button"
                 onClick={() => setNewProjectOpen(false)}
@@ -880,6 +923,32 @@ export const App: React.FC = () => {
             </div>
 
             <div className="space-y-3 text-xs">
+              <div>
+                <label className="text-slate-400 block mb-1">Space Type</label>
+                <div className="grid grid-cols-3 gap-1.5 bg-slate-950/80 p-1 rounded-lg border border-slate-800">
+                  {(
+                    [
+                      { id: 'kitchen' as const, label: 'Kitchen' },
+                      { id: 'closet' as const, label: 'Closet' },
+                      { id: 'exterior' as const, label: 'Yard / Exterior' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handleSelectNewSpaceType(st.id)}
+                      className={`py-1.5 rounded-md text-xs font-medium transition ${
+                        npSpaceType === st.id
+                          ? 'bg-amber-500 text-slate-950 font-semibold'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <label className="text-slate-400 block mb-1">Project Name</label>
                 <input
@@ -911,7 +980,9 @@ export const App: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-slate-400 block mb-1">Ceiling H</label>
+                  <label className="text-slate-400 block mb-1">
+                    {npSpaceType === 'exterior' ? 'House Eave H' : 'Ceiling H'}
+                  </label>
                   <input
                     type="text"
                     value={npCeiling}
@@ -940,10 +1011,28 @@ export const App: React.FC = () => {
                     onChange={(e) => setNpStyle(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 rounded-md px-2 py-1.5 text-slate-100"
                   >
-                    <option value="l_shape_island">L-Shape + Island</option>
-                    <option value="u_shape_peninsula">U-Shape + Peninsula</option>
-                    <option value="galley_pantry">Chef&apos;s Galley + Pantry</option>
-                    <option value="single_wall_island">Single Wall + Island</option>
+                    {npSpaceType === 'kitchen' && (
+                      <>
+                        <option value="l_shape_island">L-Shape + Island</option>
+                        <option value="u_shape_peninsula">U-Shape + Peninsula</option>
+                        <option value="galley_pantry">Chef&apos;s Galley + Pantry</option>
+                        <option value="single_wall_island">Single Wall + Island</option>
+                      </>
+                    )}
+                    {npSpaceType === 'closet' && (
+                      <>
+                        <option value="walk_in_u_closet">Walk-In U-Shape Closet</option>
+                        <option value="walk_in_island_closet">Boutique Walk-In + Valet Island</option>
+                        <option value="reach_in_closet">Organized Reach-In Closet</option>
+                      </>
+                    )}
+                    {npSpaceType === 'exterior' && (
+                      <>
+                        <option value="backyard_patio_lounge">Backyard Patio, Pergola &amp; Fire Pit</option>
+                        <option value="pool_courtyard">Plunge Pool Courtyard &amp; Sun Deck</option>
+                        <option value="garden_retreat">Edible Garden &amp; Fire Court</option>
+                      </>
+                    )}
                   </select>
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Armchair,
   Box,
@@ -7,15 +7,18 @@ import {
   LayoutGrid,
   Plus,
   Search,
+  Shirt,
   Sparkles,
+  Trees,
   Zap,
 } from 'lucide-react';
 import { ELEMENT_CATALOG, MEP_CATALOG, type CatalogItem, type MepCatalogItem } from '@shared/catalog';
-import type { OpeningType, UnitSystem } from '@shared/schema';
+import type { OpeningType, SpaceType, UnitSystem } from '@shared/schema';
 import { formatShortDim } from '@shared/units';
 
 interface LibrarySidebarProps {
   units: UnitSystem;
+  spaceType?: SpaceType;
   onAddElement: (item: CatalogItem) => void;
   onOpenCustomAppliance?: () => void;
   onAddDiningSet?: (preset: 'rect_4' | 'rect_6' | 'round_4') => void;
@@ -24,10 +27,11 @@ interface LibrarySidebarProps {
   onAutoGenerateMep: () => void;
 }
 
-type PaletteTab = 'cabinets' | 'appliances' | 'dining' | 'openings' | 'mep';
+type PaletteTab = 'cabinets' | 'appliances' | 'closet' | 'exterior' | 'dining' | 'openings' | 'mep';
 
 export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   units,
+  spaceType = 'kitchen',
   onAddElement,
   onOpenCustomAppliance,
   onAddDiningSet,
@@ -35,17 +39,26 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   onAddOpening,
   onAutoGenerateMep,
 }) => {
-  const [tab, setTab] = useState<PaletteTab>('cabinets');
+  const [tab, setTab] = useState<PaletteTab>(
+    spaceType === 'closet' ? 'closet' : spaceType === 'exterior' ? 'exterior' : 'cabinets'
+  );
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    setTab(spaceType === 'closet' ? 'closet' : spaceType === 'exterior' ? 'exterior' : 'cabinets');
+  }, [spaceType]);
 
   const q = query.trim().toLowerCase();
 
   const cabinetItems = ELEMENT_CATALOG.filter(
     (c) =>
-      c.category !== 'appliance' &&
-      c.category !== 'fixture' &&
-      c.category !== 'seating' &&
-      c.category !== 'furniture' &&
+      (c.category === 'base_cabinet' ||
+        c.category === 'upper_cabinet' ||
+        c.category === 'tall_cabinet' ||
+        c.category === 'corner_cabinet' ||
+        c.category === 'island' ||
+        c.category === 'countertop' ||
+        c.category === 'shelf') &&
       (!q ||
         c.name.toLowerCase().includes(q) ||
         c.code.toLowerCase().includes(q) ||
@@ -58,9 +71,30 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
       (!q || c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
   );
 
+  const closetItems = ELEMENT_CATALOG.filter(
+    (c) =>
+      (c.category === 'closet' || c.type === 'closet_bench') &&
+      (!q ||
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q))
+  );
+
+  const exteriorItems = ELEMENT_CATALOG.filter(
+    (c) =>
+      (c.category === 'hardscape' ||
+        c.category === 'structure' ||
+        c.category === 'landscape' ||
+        c.category === 'outdoor') &&
+      (!q ||
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q))
+  );
+
   const diningItems = ELEMENT_CATALOG.filter(
     (c) =>
-      (c.category === 'furniture' || c.category === 'seating') &&
+      (c.category === 'furniture' || (c.category === 'seating' && c.type !== 'closet_bench')) &&
       (!q ||
         c.name.toLowerCase().includes(q) ||
         c.code.toLowerCase().includes(q) ||
@@ -78,6 +112,8 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   const tabs: Array<{ id: PaletteTab; label: string; icon: React.ReactNode }> = [
     { id: 'cabinets', label: 'Cabs', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
     { id: 'appliances', label: 'Appl', icon: <Flame className="w-3.5 h-3.5" /> },
+    { id: 'closet', label: 'Closet', icon: <Shirt className="w-3.5 h-3.5" /> },
+    { id: 'exterior', label: 'Yard', icon: <Trees className="w-3.5 h-3.5" /> },
     { id: 'dining', label: 'Dining', icon: <Armchair className="w-3.5 h-3.5" /> },
     { id: 'openings', label: 'Open', icon: <DoorOpen className="w-3.5 h-3.5" /> },
     { id: 'mep', label: 'MEP', icon: <Zap className="w-3.5 h-3.5" /> },
@@ -86,7 +122,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   return (
     <aside className="no-print w-64 shrink-0 bg-[#131820] border-r border-slate-800/90 flex flex-col overflow-hidden">
       <div className="p-2.5 border-b border-slate-800/80 space-y-2">
-        <div className="grid grid-cols-5 gap-1 bg-slate-950/70 p-0.5 rounded-lg border border-slate-800">
+        <div className="grid grid-cols-4 gap-1 bg-slate-950/70 p-0.5 rounded-lg border border-slate-800">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -177,6 +213,56 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
             ))}
           </>
         )}
+
+        {tab === 'closet' &&
+          closetItems.map((item) => (
+            <button
+              key={item.key}
+              onClick={() => onAddElement(item)}
+              className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/90 hover:border-amber-400/50 transition group"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-arch text-[11px] font-bold text-amber-200 bg-amber-500/15 px-1.5 py-0.5 rounded">
+                  {item.code}
+                </span>
+                <span className="font-mono-arch text-[10px] text-slate-400">
+                  {formatShortDim(item.width, units)} × {formatShortDim(item.depth, units)}
+                </span>
+              </div>
+              <div className="mt-1 text-xs font-medium text-slate-200 flex items-center justify-between">
+                <span className="truncate">{item.name}</span>
+                <Plus className="w-3.5 h-3.5 text-slate-500 group-hover:text-amber-300 shrink-0" />
+              </div>
+              <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                {item.description}
+              </div>
+            </button>
+          ))}
+
+        {tab === 'exterior' &&
+          exteriorItems.map((item) => (
+            <button
+              key={item.key}
+              onClick={() => onAddElement(item)}
+              className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/90 hover:border-emerald-400/50 transition group"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-arch text-[11px] font-bold text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded">
+                  {item.code}
+                </span>
+                <span className="font-mono-arch text-[10px] text-slate-400">
+                  {formatShortDim(item.width, units)} × {formatShortDim(item.depth, units)}
+                </span>
+              </div>
+              <div className="mt-1 text-xs font-medium text-slate-200 flex items-center justify-between">
+                <span className="truncate">{item.name}</span>
+                <Plus className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-300 shrink-0" />
+              </div>
+              <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                {item.description}
+              </div>
+            </button>
+          ))}
 
         {tab === 'dining' && (
           <div className="space-y-2">

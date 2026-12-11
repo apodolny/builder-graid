@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Project, UiFocusEvent } from '@shared/schema';
+import type { Project, SpaceType, UiFocusEvent } from '@shared/schema';
 
 export interface ProjectSummary {
   id: string;
   name: string;
+  spaceType?: SpaceType;
   description: string;
   address: string;
   units: 'imperial' | 'metric';
@@ -41,6 +42,7 @@ export async function apiSaveProject(
 
 export async function apiCreateProject(payload: {
   name: string;
+  spaceType?: SpaceType;
   width: number;
   depth: number;
   ceilingHeight: number;

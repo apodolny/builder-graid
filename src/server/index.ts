@@ -9,7 +9,7 @@ import { analyzeOption } from '../shared/analysis.js';
 import { ELEMENT_CATALOG, MEP_CATALOG } from '../shared/catalog.js';
 import { compareOptions } from '../shared/diff.js';
 import { generateSchedules } from '../shared/schedules.js';
-import { ProjectSchema, type Project, type UiFocusEvent } from '../shared/schema.js';
+import { ProjectSchema, SpaceTypeSchema, type Project, type UiFocusEvent } from '../shared/schema.js';
 import {
   renderComparisonSheetSvg,
   renderElevationsSheetSvg,
@@ -18,8 +18,9 @@ import {
 } from '../shared/svgExport.js';
 import {
   autoGenerateMep,
-  createStandardWalls,
+  createDefaultRoomShell,
   generateKitchenOption,
+  getDefaultLayoutStyle,
   makeId,
   type LayoutStyle,
 } from '../shared/templates.js';
@@ -153,15 +154,17 @@ export function createAppServer(options?: {
   app.post('/api/projects', (req, res) => {
     try {
       const {
-        name = 'Untitled Kitchen',
-        width = 180,
-        depth = 156,
-        ceilingHeight = 96,
+        name = 'Untitled Project',
+        spaceType: rawSpaceType = 'kitchen',
+        width,
+        depth,
+        ceilingHeight,
         units = 'imperial',
         address = '',
         client = '',
-        layoutStyle = 'l_shape_island',
+        layoutStyle,
       } = req.body ?? {};
+      const spaceType = SpaceTypeSchema.catch('kitchen').parse(rawSpaceType);
       const now = new Date().toISOString();
       const slug =
         String(name)
@@ -171,33 +174,21 @@ export function createAppServer(options?: {
           .slice(0, 40) || makeId('proj');
       const id = store.getProject(slug) ? `${slug}-${Date.now().toString(36).slice(-4)}` : slug;
 
-      const room = {
-        width: Number(width),
-        depth: Number(depth),
-        ceilingHeight: Number(ceilingHeight),
-        wallThickness: 4.5,
-        walls: createStandardWalls(Number(width), Number(depth), Number(ceilingHeight)),
-        openings: [
-          {
-            id: makeId('open'),
-            wallId: 'wall-north',
-            type: 'window' as const,
-            label: 'Garden Window',
-            offset: Math.round(Number(width) * 0.3),
-            width: Math.min(60, Math.round(Number(width) * 0.33)),
-            height: 44,
-            sillHeight: 42,
-            swingDirection: 'none' as const,
-          },
-        ],
-      };
+      const room = createDefaultRoomShell(
+        spaceType,
+        width !== undefined ? Number(width) : undefined,
+        depth !== undefined ? Number(depth) : undefined,
+        ceilingHeight !== undefined ? Number(ceilingHeight) : undefined
+      );
 
-      const opt = generateKitchenOption(room, layoutStyle as LayoutStyle);
+      const resolvedStyle = (layoutStyle || getDefaultLayoutStyle(spaceType)) as LayoutStyle;
+      const opt = generateKitchenOption(room, resolvedStyle);
       const project: Project = {
         schemaVersion: 1,
         id,
         meta: {
           name: String(name),
+          spaceType,
           description: '',
           address: String(address),
           client: String(client),

@@ -8,8 +8,20 @@ import {
   isBlankPanelElement,
   isCountertopOnlyElement,
   isFloatingShelfElement,
+  isGroundSurfaceElement,
+  isOverheadExteriorElement,
   resolveElementFaceConfig,
 } from '@shared/geometry';
+import {
+  buildClosetElement3D,
+  buildExteriorElement3D,
+  makeCedarFenceTexture,
+  makeDeckTexture,
+  makeGravelTexture,
+  makeLawnTexture,
+  makePaverTexture,
+  makeWaterTexture,
+} from './buildSpaceElements';
 import type {
   CustomModelSpec,
   DesignOption,
@@ -559,6 +571,18 @@ function createStandardMaterial(
     map = makeTerrazzoTexture(spec.color, spec.secondaryColor, spec.tileScale);
   } else if (p === 'floor_slate') {
     map = makeTileTexture(spec.color, spec.secondaryColor, 'slate', spec.tileScale);
+  } else if (p === 'floor_lawn') {
+    map = makeLawnTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'floor_pavers') {
+    map = makePaverTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'floor_gravel') {
+    map = makeGravelTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'floor_deck') {
+    map = makeDeckTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'exterior_cedar') {
+    map = makeCedarFenceTexture(spec.color, spec.secondaryColor, spec.tileScale);
+  } else if (p === 'water_pool') {
+    map = makeWaterTexture(spec.color, spec.tileScale);
   }
 
   if (map) textures.push(map);
@@ -792,13 +816,30 @@ function buildWallWithOpenings(
   openings: Opening[],
   bank: MaterialBank,
   addEdges: boolean,
-  roomCenter: THREE.Vector3
+  roomCenter: THREE.Vector3,
+  isExteriorYard = false,
+  style: RenderStyle3D = 'realistic'
 ): CutawayWallRef {
   const group = new THREE.Group();
   const lenIn = getWallLength(wall);
   const len = lenIn * IN_TO_FT;
   const h = (wall.height || 96) * IN_TO_FT;
   const t = (wall.thickness || 4.5) * IN_TO_FT;
+
+  // In Exterior / Yard projects, render non-North perimeter boundaries (or <= 78" walls) as cedar privacy fences!
+  const isFenceWall = isExteriorYard && (wall.side !== 'north' || wall.height <= 78);
+  let wallMat: THREE.Material = bank.wall;
+  if (isFenceWall && style !== 'clay') {
+    const tex = makeCedarFenceTexture('#b47a4c', '#4a2b14', Math.max(1, len / 12));
+    if (tex) bank.textures.push(tex);
+    const fenceMat = new THREE.MeshStandardMaterial({
+      color: tex ? 0xffffff : 0xb47a4c,
+      map: tex,
+      roughness: 0.74,
+    });
+    bank.materials.push(fenceMat);
+    wallMat = fenceMat;
+  }
 
   const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
   const ux = (wall.x2 - wall.x1) / (lenIn || 1);
@@ -828,20 +869,20 @@ function buildWallWithOpenings(
 
     if (oStart - cursor > 0.02) {
       const segW = oStart - cursor;
-      const seg = makeBox(segW, h, t, bank.wall, bank.edgeLine, addEdges);
+      const seg = makeBox(segW, h, t, wallMat, bank.edgeLine, addEdges);
       seg.position.set(cursor + segW / 2, h / 2, 0);
       group.add(seg);
     }
 
     if (sill > 0.02) {
-      const sillMesh = makeBox(oW, sill, t, bank.wall, bank.edgeLine, addEdges);
+      const sillMesh = makeBox(oW, sill, t, wallMat, bank.edgeLine, addEdges);
       sillMesh.position.set(oStart + oW / 2, sill / 2, 0);
       group.add(sillMesh);
     }
 
     if (h - head > 0.02) {
       const headH = h - head;
-      const headMesh = makeBox(oW, headH, t, bank.wall, bank.edgeLine, addEdges);
+      const headMesh = makeBox(oW, headH, t, wallMat, bank.edgeLine, addEdges);
       headMesh.position.set(oStart + oW / 2, head + headH / 2, 0);
       group.add(headMesh);
     }
@@ -904,9 +945,24 @@ function buildWallWithOpenings(
 
   if (len - cursor > 0.02) {
     const segW = len - cursor;
-    const seg = makeBox(segW, h, t, bank.wall, bank.edgeLine, addEdges);
+    const seg = makeBox(segW, h, t, wallMat, bank.edgeLine, addEdges);
     seg.position.set(cursor + segW / 2, h / 2, 0);
     group.add(seg);
+  }
+
+  // Add fence posts & top cap rail on exterior perimeter fences
+  if (isFenceWall) {
+    const postSpacing = 6; // 6 ft on-center posts
+    const postCount = Math.max(2, Math.floor(len / postSpacing) + 1);
+    for (let i = 0; i < postCount; i++) {
+      const px = (len * i) / (postCount - 1);
+      const post = makeBox(0.32, h + 0.08, t + 0.14, bank.stoolLeg, bank.edgeLine, false, false);
+      post.position.set(px, h / 2, 0);
+      group.add(post);
+    }
+    const topCap = makeBox(len, 0.12, t + 0.14, bank.stoolLeg, bank.edgeLine, false, false);
+    topCap.position.set(len / 2, h + 0.04, 0);
+    group.add(topCap);
   }
 
   const wallMid = new THREE.Vector3(
@@ -2025,6 +2081,45 @@ function buildElement3D(
     return finalize();
   }
 
+  // 0b. Closet & Dressing Room Elements
+  if (el.category === 'closet' || el.type === 'closet_bench') {
+    const closetOpen =
+      doorOverride === 'open'
+        ? true
+        : doorOverride === 'closed'
+          ? false
+          : Boolean(el.doorsOpen);
+    const closetMat = resolveMat(bank.tallCabinet, bank.specs.tallCabinets);
+    if (
+      buildClosetElement3D(
+        group,
+        el,
+        w,
+        h,
+        d,
+        closetMat,
+        bank,
+        addEdges,
+        closetOpen,
+        style === 'clay'
+      )
+    ) {
+      return finalize();
+    }
+  }
+
+  // 0c. Exterior Landscaping, Hardscape, Structures & Outdoor Living
+  if (
+    el.category === 'hardscape' ||
+    el.category === 'structure' ||
+    el.category === 'landscape' ||
+    el.category === 'outdoor'
+  ) {
+    if (buildExteriorElement3D(group, el, w, h, d, bank, addEdges, style === 'clay')) {
+      return finalize();
+    }
+  }
+
   // 1. Countertop-Only Slab (ZERO cabinet carcass, ZERO toe-kick — optional waterfall legs!)
   if (isCountertopOnlyElement(el)) {
     const isIslandTop = el.category === 'island' || el.type === 'island_base' || el.type === 'peninsula_base';
@@ -2788,6 +2883,9 @@ export function buildKitchenScene(
   doorOverride: DoorStateOverride3D = 'auto'
 ): BuiltKitchenScene {
   const root = new THREE.Group();
+  const spaceType = project.meta.spaceType ?? 'kitchen';
+  const isExterior = spaceType === 'exterior';
+  const isCloset = spaceType === 'closet';
   const bank = createMaterialBank(option, style);
   const addEdges = style === 'clay';
 
@@ -2796,32 +2894,45 @@ export function buildKitchenScene(
   const roomH = project.room.ceilingHeight * IN_TO_FT;
   const roomCenter = new THREE.Vector3(roomW / 2, roomH / 2, roomD / 2);
 
-  // 1. Floor (uses configurable materials.floor pattern & color!)
-  const floor = makeBox(roomW + 0.8, 0.25, roomD + 0.8, bank.floor, bank.edgeLine, addEdges, false);
+  // 1. Floor / Ground Plane (defaults to lush grass lawn on exterior yards!)
+  let floorMat: THREE.Material = bank.floor;
+  if (isExterior && style !== 'clay' && !option.finishPalette.materials?.floor) {
+    const lawnTex = makeLawnTexture('#5b8a47', '#4b7839', Math.max(1, Math.max(roomW, roomD) / 20));
+    if (lawnTex) bank.textures.push(lawnTex);
+    const lawnMat = new THREE.MeshStandardMaterial({
+      color: lawnTex ? 0xffffff : 0x5b8a47,
+      map: lawnTex,
+      roughness: 0.92,
+    });
+    bank.materials.push(lawnMat);
+    floorMat = lawnMat;
+  }
+  const floor = makeBox(roomW + 0.8, 0.25, roomD + 0.8, floorMat, bank.edgeLine, addEdges, false);
   floor.position.set(roomW / 2, -0.125, roomD / 2);
   root.add(floor);
 
-  // 2. Ceiling Group
+  // 2. Ceiling Group (omitted on Exterior / Yard projects so open sky pours in!)
   const ceilingGroup = new THREE.Group();
-  const ceilingSlab = makeBox(roomW + 0.8, 0.25, roomD + 0.8, bank.ceiling, bank.edgeLine, addEdges, false);
-  ceilingSlab.position.set(roomW / 2, roomH + 0.125, roomD / 2);
-  ceilingGroup.add(ceilingSlab);
+  if (!isExterior) {
+    const ceilingSlab = makeBox(roomW + 0.8, 0.25, roomD + 0.8, bank.ceiling, bank.edgeLine, addEdges, false);
+    ceilingSlab.position.set(roomW / 2, roomH + 0.125, roomD / 2);
+    ceilingGroup.add(ceilingSlab);
+  }
   root.add(ceilingGroup);
 
-  // 3. Walls with Cutout Openings
+  // 3. Walls / Exterior House Facade & Fences with Cutout Openings
   const { walls } = getEffectiveWalls(project.room, option);
   const openings = getEffectiveOpenings(project.room, option);
   const cutawayWalls: CutawayWallRef[] = [];
 
   for (const w of walls) {
-    const ref = buildWallWithOpenings(w, openings, bank, addEdges, roomCenter);
+    const ref = buildWallWithOpenings(w, openings, bank, addEdges, roomCenter, isExterior, style);
     cutawayWalls.push(ref);
     root.add(ref.group);
   }
 
-  // 4. Backsplash strips: subtract actual opening rectangles rather than
-  // lowering an entire cabinet-width strip to an overlapping window sill.
-  for (const el of option.elements) {
+  // 4. Backsplash strips (Kitchen only)
+  for (const el of isExterior || isCloset ? [] : option.elements) {
     if (!el.countertop || el.category === 'island' || el.category === 'upper_cabinet') continue;
     if (isCountertopOnlyElement(el) && !el.wallId) continue;
     const fp = getElementFootprint(el);
@@ -2909,8 +3020,11 @@ export function buildKitchenScene(
       el.category !== 'fixture' &&
       el.category !== 'seating' &&
       el.category !== 'upper_cabinet' &&
+      el.type !== 'full_mirror' &&
       !isCountertopOnlyElement(el) &&
-      !isFloatingShelfElement(el)
+      !isFloatingShelfElement(el) &&
+      !isGroundSurfaceElement(el) &&
+      !isOverheadExteriorElement(el)
     ) {
       const fp = getElementFootprint(el);
       obstacles.push({
@@ -2990,38 +3104,49 @@ export function buildKitchenScene(
       mepLightingGroup.add(bar);
     }
   }
+  // Warm firelight glow for outdoor fire pits (especially cozy in Evening mood!)
+  for (const el of option.elements) {
+    if (el.type === 'fire_pit') {
+      const fp = getElementFootprint(el);
+      const fireLight = new THREE.PointLight(0xff7d29, isEvening ? 18 : 4, 16, 1.7);
+      fireLight.position.set(fp.cx * IN_TO_FT, (el.elevation + el.height + 8) * IN_TO_FT, fp.cy * IN_TO_FT);
+      mepLightingGroup.add(fireLight);
+      mepLights.push(fireLight);
+    }
+  }
   root.add(mepLightingGroup);
 
   // 7. Studio & Daylight Lighting Rig
   const ambientLight = new THREE.AmbientLight(
     isEvening ? 0x3b4252 : 0xffffff,
-    isEvening ? 0.45 : style === 'clay' ? 0.72 : 0.62
+    isEvening ? 0.45 : style === 'clay' ? 0.72 : isExterior ? 0.78 : 0.62
   );
   root.add(ambientLight);
 
   const hemiLight = new THREE.HemisphereLight(
-    isEvening ? 0x475569 : 0xf0f6ff,
-    isEvening ? 0x26201a : 0xd6c7b2,
-    isEvening ? 0.35 : 0.65
+    isEvening ? 0x475569 : isExterior ? 0xdbeeff : 0xf0f6ff,
+    isEvening ? 0x26201a : isExterior ? 0x739464 : 0xd6c7b2,
+    isEvening ? 0.35 : isExterior ? 0.75 : 0.65
   );
   hemiLight.position.set(roomW / 2, roomH + 4, roomD / 2);
   root.add(hemiLight);
 
+  const shadowExtent = Math.max(16, Math.max(roomW, roomD) * 0.85);
   const sunLight = new THREE.DirectionalLight(
     isEvening ? 0xffc88a : 0xfffaf0,
-    isEvening ? 0.45 : style === 'clay' ? 1.1 : 1.35
+    isEvening ? 0.45 : style === 'clay' ? 1.1 : isExterior ? 1.6 : 1.35
   );
-  sunLight.position.set(roomW * 0.85, roomH * 1.9, -roomD * 0.45);
+  sunLight.position.set(roomW * 0.85, Math.max(roomH * 1.9, 18), -roomD * 0.45);
   sunLight.target.position.set(roomW / 2, 2, roomD / 2);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 1024;
   sunLight.shadow.mapSize.height = 1024;
   sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 45;
-  sunLight.shadow.camera.left = -16;
-  sunLight.shadow.camera.right = 16;
-  sunLight.shadow.camera.top = 16;
-  sunLight.shadow.camera.bottom = -16;
+  sunLight.shadow.camera.far = Math.max(45, shadowExtent * 3);
+  sunLight.shadow.camera.left = -shadowExtent;
+  sunLight.shadow.camera.right = shadowExtent;
+  sunLight.shadow.camera.top = shadowExtent;
+  sunLight.shadow.camera.bottom = -shadowExtent;
   sunLight.shadow.bias = -0.0008;
   root.add(sunLight);
   root.add(sunLight.target);

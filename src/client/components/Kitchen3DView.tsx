@@ -479,7 +479,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.minDistance = 4;
-    controls.maxDistance = 45;
+    controls.maxDistance = 75;
     controlsRef.current = controls;
 
     // ResizeObserver for crisp resizing
@@ -800,9 +800,12 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       builtRef.current = null;
     }
 
-    // Update studio sky/backdrop for visual style & mood
+    // Update studio sky/backdrop for visual style, space type & mood
+    const isExteriorSpace = (project.meta.spaceType ?? 'kitchen') === 'exterior';
     if (renderStyle === 'clay') {
       scene.background = new THREE.Color(lightingMood === 'evening' ? 0x1e242d : 0xdfe4ea);
+    } else if (isExteriorSpace) {
+      scene.background = new THREE.Color(lightingMood === 'evening' ? 0x0c1322 : 0xbad9f5);
     } else {
       scene.background = new THREE.Color(lightingMood === 'evening' ? 0x11161f : 0xdbe7f3);
     }
@@ -870,14 +873,30 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     };
   }, [project, option, renderStyle, lightingMood, selection, doorOverride]);
 
-  const presets: Array<{ id: ViewPreset; label: string }> = [
-    { id: 'dollhouse', label: 'Dollhouse' },
-    { id: 'entry', label: 'Entry' },
-    { id: 'island', label: 'Island' },
-    { id: 'sink', label: 'Sink' },
-    { id: 'cooktop', label: 'Cooktop' },
-    ...(hasDiningTable ? [{ id: 'dining' as const, label: 'Dining' }] : []),
-  ];
+  const spaceType = project.meta.spaceType ?? 'kitchen';
+  const presets: Array<{ id: ViewPreset; label: string }> =
+    spaceType === 'exterior'
+      ? [
+          { id: 'dollhouse', label: 'Aerial' },
+          { id: 'entry', label: 'Yard Walk' },
+          ...(hasDiningTable ? [{ id: 'dining' as const, label: 'Patio Dining' }] : []),
+        ]
+      : spaceType === 'closet'
+        ? [
+            { id: 'dollhouse', label: 'Dollhouse' },
+            { id: 'entry', label: 'Walk-In' },
+            ...(option.elements.some((e) => e.category === 'island' || e.type === 'closet_island')
+              ? [{ id: 'island' as const, label: 'Island' }]
+              : []),
+          ]
+        : [
+            { id: 'dollhouse', label: 'Dollhouse' },
+            { id: 'entry', label: 'Entry' },
+            { id: 'island', label: 'Island' },
+            { id: 'sink', label: 'Sink' },
+            { id: 'cooktop', label: 'Cooktop' },
+            ...(hasDiningTable ? [{ id: 'dining' as const, label: 'Dining' }] : []),
+          ];
 
   return (
     <div className="relative flex-1 h-full bg-[#11161f] overflow-hidden select-none">

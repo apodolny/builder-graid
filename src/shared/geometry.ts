@@ -106,6 +106,21 @@ export function getWallLength(wall: Wall): number {
   return Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
 }
 
+/** Walkable ground-plane hardscape slabs (patios, decks, paths, gravel courts) */
+export function isGroundSurfaceElement(el: KitchenElement): boolean {
+  return (
+    el.type === 'patio_paver' ||
+    el.type === 'wood_deck' ||
+    el.type === 'walkway_path' ||
+    el.type === 'gravel_court'
+  );
+}
+
+/** Overhead walk-through exterior structures & tree canopies */
+export function isOverheadExteriorElement(el: KitchenElement): boolean {
+  return el.type === 'pergola' || el.type === 'tree_canopy';
+}
+
 export function getEffectiveWalls(
   room: RoomShell,
   option: DesignOption

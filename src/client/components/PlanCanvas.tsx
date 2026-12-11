@@ -437,15 +437,26 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
         </defs>
 
         <g transform={`translate(${transform.x}, ${transform.y}) scale(${transform.scale})`}>
-          {/* Room Floor Interior Surface */}
+          {/* Room Floor / Yard Turf Surface */}
           <rect
             data-bg="true"
             x={0}
             y={0}
             width={room.width}
             height={room.depth}
-            fill={`url(#grid-major-${option.id})`}
+            fill={project.meta.spaceType === 'exterior' ? '#dcfce7' : `url(#grid-major-${option.id})`}
           />
+          {project.meta.spaceType === 'exterior' && (
+            <rect
+              data-bg="true"
+              x={0}
+              y={0}
+              width={room.width}
+              height={room.depth}
+              fill={`url(#grid-major-${option.id})`}
+              fillOpacity={0.35}
+            />
+          )}
 
           {/* NKBA Aisle Clearance Zones */}
           {layers.nkbaOverlays &&
@@ -516,18 +527,25 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               );
             })}
 
-          {/* Base Cabinets, Tall Cabinets, Islands, Appliances, Fixtures, Seating & Dining Furniture */}
+          {/* Base Cabinets, Closet Units, Exterior Hardscape/Plantings, Appliances, Fixtures & Furniture */}
           {layers.baseCabinets &&
             [...option.elements]
               .sort((a, b) => {
-                const rank = (el: KitchenElement) =>
-                  el.type === 'custom_appliance' && el.elevation >= 24
-                    ? 3
-                    : el.category === 'seating'
-                      ? 0
-                      : el.category === 'furniture'
-                        ? 2
-                        : 1;
+                const rank = (el: KitchenElement) => {
+                  if (
+                    el.type === 'patio_paver' ||
+                    el.type === 'wood_deck' ||
+                    el.type === 'walkway_path' ||
+                    el.type === 'gravel_court'
+                  )
+                    return -2;
+                  if (el.type === 'swimming_pool' || el.type === 'hot_tub') return -1;
+                  if (el.type === 'pergola' || el.type === 'tree_canopy') return 4;
+                  if (el.type === 'custom_appliance' && el.elevation >= 24) return 3;
+                  if (el.category === 'seating') return 0;
+                  if (el.category === 'furniture' || el.category === 'outdoor') return 2;
+                  return 1;
+                };
                 return rank(a) - rank(b);
               })
               .map((el) => {
@@ -547,12 +565,160 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
               let stroke = '#1e293b';
               if (el.category === 'island') fill = '#fef9c3';
               else if (el.category === 'tall_cabinet') fill = '#e2e8f0';
-              else if (el.type === 'custom_appliance') {
+              else if (el.category === 'closet') {
+                fill = '#fef3c7';
+                stroke = '#785a38';
+              } else if (el.type === 'patio_paver' || el.type === 'walkway_path') {
+                fill = '#e7e5e4';
+                stroke = '#78716c';
+              } else if (el.type === 'wood_deck') {
+                fill = '#f5e6d3';
+                stroke = '#92400e';
+              } else if (el.type === 'gravel_court') {
+                fill = '#f5f0e6';
+                stroke = '#78716c';
+              } else if (el.type === 'swimming_pool' || el.type === 'hot_tub') {
+                fill = '#bae6fd';
+                stroke = '#0284c7';
+              } else if (el.type === 'pergola') {
+                fill = '#fed7aa';
+                stroke = '#9a3412';
+              } else if (el.category === 'landscape') {
+                fill = '#bbf7d0';
+                stroke = '#15803d';
+              } else if (el.category === 'outdoor') {
+                fill = '#f5efe6';
+                stroke = '#57534e';
+              } else if (el.type === 'custom_appliance') {
                 fill = '#ede9fe';
                 stroke = '#4f46e5';
               } else if (el.category === 'appliance') fill = '#eff6ff';
               else if (el.category === 'fixture') fill = '#e0f2fe';
               else if (el.category === 'corner_cabinet') fill = '#f8fafc';
+
+              // Specialized 2D plan symbols for Shade Trees, Fire Pits & Overhead Pergolas
+              if (el.type === 'tree_canopy') {
+                const r = Math.min(fp.w, fp.h) / 2;
+                return (
+                  <g
+                    key={el.id}
+                    onPointerDown={(e) => startElementDrag(e, el)}
+                    className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  >
+                    <circle
+                      cx={fp.cx}
+                      cy={fp.cy}
+                      r={r}
+                      fill="#86efac"
+                      fillOpacity={0.38}
+                      stroke={isSelected ? '#d97706' : '#15803d'}
+                      strokeWidth={isSelected ? 1.3 : 0.85}
+                      strokeDasharray="3 2"
+                    />
+                    <circle cx={fp.cx} cy={fp.cy} r={Math.max(3, r * 0.14)} fill="#78350f" />
+                    <text
+                      x={fp.cx}
+                      y={fp.cy + r * 0.48}
+                      textAnchor="middle"
+                      fontSize={4.2}
+                      fontFamily="ui-monospace, monospace"
+                      fontWeight={700}
+                      fill="#14532d"
+                      pointerEvents="none"
+                    >
+                      {el.code}
+                    </text>
+                  </g>
+                );
+              }
+
+              if (el.type === 'fire_pit') {
+                const r = Math.min(fp.w, fp.h) / 2;
+                return (
+                  <g
+                    key={el.id}
+                    onPointerDown={(e) => startElementDrag(e, el)}
+                    className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  >
+                    <circle
+                      cx={fp.cx}
+                      cy={fp.cy}
+                      r={r}
+                      fill="#d6d3d1"
+                      stroke={isSelected ? '#d97706' : '#44403c'}
+                      strokeWidth={isSelected ? 1.3 : 0.85}
+                    />
+                    <circle cx={fp.cx} cy={fp.cy} r={r * 0.56} fill="#fb923c" fillOpacity={0.65} stroke="#c2410c" strokeWidth={0.6} />
+                    <text
+                      x={fp.cx}
+                      y={fp.cy + 1.4}
+                      textAnchor="middle"
+                      fontSize={4}
+                      fontFamily="ui-monospace, monospace"
+                      fontWeight={700}
+                      fill="#431407"
+                      pointerEvents="none"
+                    >
+                      {el.code}
+                    </text>
+                  </g>
+                );
+              }
+
+              if (el.type === 'pergola') {
+                const slats = 7;
+                return (
+                  <g
+                    key={el.id}
+                    onPointerDown={(e) => startElementDrag(e, el)}
+                    className={isSelected && !readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  >
+                    <rect
+                      x={fp.x}
+                      y={fp.y}
+                      width={fp.w}
+                      height={fp.h}
+                      fill="#fed7aa"
+                      fillOpacity={0.14}
+                      stroke={isSelected ? '#d97706' : '#9a3412'}
+                      strokeWidth={isSelected ? 1.4 : 0.9}
+                      strokeDasharray="4 2"
+                    />
+                    {Array.from({ length: slats }).map((_, si) => {
+                      const sx = fp.x + ((si + 1) / (slats + 1)) * fp.w;
+                      return (
+                        <line
+                          key={si}
+                          x1={sx}
+                          y1={fp.y}
+                          x2={sx}
+                          y2={fp.y + fp.h}
+                          stroke="#9a3412"
+                          strokeOpacity={0.35}
+                          strokeWidth={0.5}
+                          pointerEvents="none"
+                        />
+                      );
+                    })}
+                    {[
+                      [fp.x + 3, fp.y + 3],
+                      [fp.x + fp.w - 3, fp.y + 3],
+                      [fp.x + 3, fp.y + fp.h - 3],
+                      [fp.x + fp.w - 3, fp.y + fp.h - 3],
+                    ].map(([px, py], pi) => (
+                      <rect
+                        key={pi}
+                        x={px - 2}
+                        y={py - 2}
+                        width={4}
+                        height={4}
+                        fill="#7c2d12"
+                        pointerEvents="none"
+                      />
+                    ))}
+                  </g>
+                );
+              }
 
               // Dining Chairs, Benches & Bar Stools
               if (el.category === 'seating') {
@@ -898,6 +1064,23 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = ({
                           />
                         ))}
                       </g>
+                    );
+                  })()}
+
+                  {/* Closet hanging rod dashed indicator in 2D plan */}
+                  {(el.type === 'closet_double_hang' || el.type === 'closet_single_hang') && (() => {
+                    const isVert = el.rotation === 90 || el.rotation === 270;
+                    return (
+                      <line
+                        x1={isVert ? fp.cx : fp.x + 2}
+                        y1={isVert ? fp.y + 2 : fp.cy}
+                        x2={isVert ? fp.cx : fp.x + fp.w - 2}
+                        y2={isVert ? fp.y + fp.h - 2 : fp.cy}
+                        stroke="#92400e"
+                        strokeWidth={0.75}
+                        strokeDasharray="2.5 1.5"
+                        pointerEvents="none"
+                      />
                     );
                   })()}
 

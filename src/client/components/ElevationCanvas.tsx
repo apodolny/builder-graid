@@ -453,6 +453,154 @@ const SingleElevationSvg: React.FC<{
           );
         }
 
+        // Closet & Dressing Room Elevation Silhouettes
+        if (el.category === 'closet' || el.type === 'closet_bench') {
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              <rect
+                x={rx}
+                y={ry}
+                width={rw}
+                height={rh}
+                fill={el.type === 'full_mirror' ? '#e0f2fe' : '#fef3c7'}
+                stroke={isSelected ? '#d97706' : '#785a38'}
+                strokeWidth={isSelected ? 1.25 : 0.75}
+              />
+              {(el.type === 'closet_double_hang' || el.type === 'closet_single_hang') && (
+                <>
+                  <line
+                    x1={rx + 1.5}
+                    y1={ry + rh * 0.16}
+                    x2={rx + rw - 1.5}
+                    y2={ry + rh * 0.16}
+                    stroke="#92400e"
+                    strokeWidth={0.9}
+                  />
+                  {el.type === 'closet_double_hang' && (
+                    <line
+                      x1={rx + 1.5}
+                      y1={ry + rh * 0.56}
+                      x2={rx + rw - 1.5}
+                      y2={ry + rh * 0.56}
+                      stroke="#92400e"
+                      strokeWidth={0.9}
+                    />
+                  )}
+                </>
+              )}
+              {(el.type === 'closet_shelves' || el.type === 'closet_shoe_tower') &&
+                Array.from({ length: 5 }).map((_, si) => (
+                  <line
+                    key={si}
+                    x1={rx + 1.2}
+                    y1={ry + ((si + 1) / 6) * rh}
+                    x2={rx + rw - 1.2}
+                    y2={ry + ((si + 1) / 6) * rh}
+                    stroke="#a16207"
+                    strokeWidth={0.55}
+                  />
+                ))}
+              <text
+                x={rx + rw / 2}
+                y={ry + rh - 2.5}
+                textAnchor="middle"
+                fontSize={3.2}
+                fontFamily="ui-monospace, monospace"
+                fontWeight={700}
+                fill={isSelected ? '#b45309' : '#78350f'}
+              >
+                {el.code}
+              </text>
+            </g>
+          );
+        }
+
+        // Exterior Landscaping, Structures & Outdoor Living Elevation Silhouettes
+        if (
+          el.category === 'hardscape' ||
+          el.category === 'structure' ||
+          el.category === 'landscape' ||
+          el.category === 'outdoor'
+        ) {
+          const extFill =
+            el.category === 'landscape'
+              ? '#bbf7d0'
+              : el.type === 'pergola'
+                ? '#fed7aa'
+                : el.type === 'swimming_pool' || el.type === 'hot_tub'
+                  ? '#bae6fd'
+                  : '#e7e5e4';
+          const extStroke =
+            el.category === 'landscape'
+              ? '#15803d'
+              : el.type === 'pergola'
+                ? '#9a3412'
+                : '#57534e';
+          return (
+            <g
+              key={el.id}
+              onClick={(e) => {
+                if (pinMode) return;
+                e.stopPropagation();
+                onSelect({ kind: 'element', id: el.id });
+              }}
+              className="cursor-pointer"
+            >
+              {el.type === 'tree_canopy' ? (
+                <>
+                  <rect
+                    x={rx + rw / 2 - 2}
+                    y={ry + rh * 0.45}
+                    width={4}
+                    height={rh * 0.55}
+                    fill="#92400e"
+                  />
+                  <ellipse
+                    cx={rx + rw / 2}
+                    cy={ry + rh * 0.34}
+                    rx={rw * 0.46}
+                    ry={rh * 0.32}
+                    fill="#86efac"
+                    fillOpacity={0.75}
+                    stroke={isSelected ? '#d97706' : '#15803d'}
+                    strokeWidth={0.8}
+                  />
+                </>
+              ) : (
+                <rect
+                  x={rx}
+                  y={ry}
+                  width={rw}
+                  height={Math.max(1.5, rh)}
+                  fill={extFill}
+                  fillOpacity={el.type === 'pergola' ? 0.25 : 0.85}
+                  stroke={isSelected ? '#d97706' : extStroke}
+                  strokeWidth={isSelected ? 1.25 : 0.75}
+                />
+              )}
+              <text
+                x={rx + rw / 2}
+                y={ry + rh / 2 + 1.2}
+                textAnchor="middle"
+                fontSize={3.2}
+                fontFamily="ui-monospace, monospace"
+                fontWeight={700}
+                fill={isSelected ? '#b45309' : '#1e293b'}
+              >
+                {el.code}
+              </text>
+            </g>
+          );
+        }
+
         // Custom 3D Appliance silhouette
         if (el.type === 'custom_appliance') {
           const preset = el.customModel?.preset ?? 'generic_box';

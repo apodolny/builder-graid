@@ -3,6 +3,8 @@ import {
   getCountertopRect,
   getEffectiveWalls,
   getElementFootprint,
+  isGroundSurfaceElement,
+  isOverheadExteriorElement,
   pointDistance,
   rectGap,
   rectsOverlap,
@@ -180,12 +182,13 @@ function measureLandingZones(
 
 export function analyzeOption(project: Project, option: DesignOption): OptionAnalysis {
   const units = project.meta.units;
+  const spaceType = project.meta.spaceType ?? 'kitchen';
   const room: RoomShell = project.room;
   const elements = option.elements;
   const checks: ComplianceCheck[] = [];
   const clearanceZones: OptionAnalysis['clearanceZones'] = [];
 
-  // 1. Identify primary work triangle nodes
+  // 1. Identify primary work triangle nodes (Kitchen only)
   const sinkEl =
     elements.find((e) => e.type === 'sink') ??
     elements.find((e) => e.type === 'sink_base');
@@ -194,14 +197,14 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     elements.find((e) => e.type === 'cooktop');
   const fridgeEl = elements.find((e) => e.type === 'refrigerator');
   const dwEl = elements.find((e) => e.type === 'dishwasher');
-  const islands = elements.filter((e) => e.category === 'island');
+  const islands = elements.filter((e) => e.category === 'island' || e.type === 'closet_island');
 
   const workTriangle: WorkTriangleData = {
-    present: Boolean(sinkEl && cookEl && fridgeEl),
+    present: spaceType === 'kitchen' && Boolean(sinkEl && cookEl && fridgeEl),
     islandObstructs: false,
   };
 
-  if (sinkEl && cookEl && fridgeEl) {
+  if (spaceType === 'kitchen' && sinkEl && cookEl && fridgeEl) {
     const sPt = getFrontCenter(sinkEl);
     const cPt = getFrontCenter(cookEl);
     const fPt = getFrontCenter(fridgeEl);
@@ -278,7 +281,7 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
         : 'No island or cabinet blocks the work triangle.',
       elementIds: [sinkEl.id, cookEl.id, fridgeEl.id, ...islands.map((i) => i.id)],
     });
-  } else {
+  } else if (spaceType === 'kitchen') {
     checks.push({
       id: 'nkba-triangle-missing',
       code: 'NKBA-01',
@@ -292,14 +295,17 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     });
   }
 
-  // 2. Work Aisle Clearances (between facing base/tall/appliance/island runs)
+  // 2. Work Aisle Clearances (between facing base/tall/appliance/island/closet runs)
   const floorEls = elements.filter(
     (e) =>
       e.elevation < 30 &&
       e.category !== 'fixture' &&
       e.category !== 'seating' &&
       e.category !== 'furniture' &&
-      e.category !== 'upper_cabinet'
+      e.category !== 'upper_cabinet' &&
+      e.type !== 'full_mirror' &&
+      !isGroundSurfaceElement(e) &&
+      !isOverheadExteriorElement(e)
   );
 
   let minAisleIn: number | null = null;
@@ -384,7 +390,7 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     if (!overlapsExisting) dedupedZones.push(z);
   }
 
-  if (minAisleIn !== null) {
+  if (spaceType === 'kitchen' && minAisleIn !== null) {
     const aisleStatus: CheckSeverity =
       minAisleIn >= 42 ? 'pass' : minAisleIn >= 36 ? 'warn' : 'fail';
     checks.push({
@@ -403,10 +409,144 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
             : 'Work aisle is narrower than 36" minimum walkway clearance.',
       elementIds: [],
     });
+  } else if (spaceType === 'closet') {
+    if (minAisleIn !== null) {
+      const ok = minAisleIn >= 36;
+      const warn = minAisleIn >= 30;
+      checks.push({
+        id: 'closet-walkway-width',
+        code: 'CLOSET-01',
+        title: 'Dressing Walkway Clearance',
+        category: 'clearances',
+        status: ok ? 'pass' : warn ? 'warn' : 'fail',
+        measured: formatDimension(minAisleIn, units),
+        required: `≥ ${formatDimension(36, units)} (${formatDimension(42, units)} ideal)`,
+        message: ok
+          ? 'Walk-in dressing aisle provides comfortable standing & drawer clearance.'
+          : warn
+            ? 'Walkway is snug (30"–35"); 36"+ is ideal for pulling out drawers.'
+            : 'Walkway is too narrow (< 30") for comfortable dressing access.',
+        elementIds: [],
+      });
+    }
+
+    const hangingLinearIn = elements.reduce((acc, el) => {
+      if (el.type === 'closet_double_hang') return acc + el.width * 2;
+      if (el.type === 'closet_single_hang') return acc + el.width;
+      return acc;
+    }, 0);
+    const hangingFt = hangingLinearIn / 12;
+    checks.push({
+      id: 'closet-hanging-capacity',
+      code: 'CLOSET-02',
+      title: 'Hanging Rod Capacity',
+      category: 'clearances',
+      status: hangingFt >= 6 ? 'pass' : hangingFt > 0 ? 'warn' : 'fail',
+      measured: `${hangingFt.toFixed(1)} linear ft`,
+      required: '≥ 6.0 linear ft (double + long hang)',
+      message:
+        hangingFt >= 6
+          ? `Provides ${hangingFt.toFixed(1)} ft of hanging rod length across double-hang and long-hang zones.`
+          : 'Add double-hang or long-hang wardrobe towers for hanging garments.',
+      elementIds: elements
+        .filter((e) => e.type === 'closet_double_hang' || e.type === 'closet_single_hang')
+        .map((e) => e.id),
+    });
+
+    const hasFoldedOrShoes = elements.some(
+      (e) =>
+        e.type === 'closet_drawer_tower' ||
+        e.type === 'closet_shelves' ||
+        e.type === 'closet_shoe_tower' ||
+        e.type === 'closet_island' ||
+        e.drawers > 0
+    );
+    checks.push({
+      id: 'closet-storage-balance',
+      code: 'CLOSET-03',
+      title: 'Folded, Drawer & Shoe Storage',
+      category: 'clearances',
+      status: hasFoldedOrShoes ? 'pass' : 'warn',
+      measured: hasFoldedOrShoes ? 'Balanced' : 'Hanging only',
+      required: 'Drawers / shelves / shoe tower',
+      message: hasFoldedOrShoes
+        ? 'Closet balances hanging rods with dedicated drawer, shelf, or shoe organization.'
+        : 'Consider adding a drawer tower, sweater shelves, or angled shoe rack.',
+      elementIds: [],
+    });
+  } else if (spaceType === 'exterior') {
+    const lotAreaSqIn = Math.max(1, room.width * room.depth);
+    const hardscapeSqIn = elements
+      .filter(
+        (e) =>
+          e.type === 'patio_paver' ||
+          e.type === 'wood_deck' ||
+          e.type === 'walkway_path' ||
+          e.type === 'swimming_pool' ||
+          e.type === 'hot_tub' ||
+          e.type === 'outdoor_kitchen'
+      )
+      .reduce((sum, e) => sum + e.width * e.depth, 0);
+    const hardscapePct = Math.min(100, Math.round((hardscapeSqIn / lotAreaSqIn) * 100));
+    checks.push({
+      id: 'site-hardscape-coverage',
+      code: 'SITE-01',
+      title: 'Hardscape & Impervious Coverage',
+      category: 'clearances',
+      status: hardscapePct <= 55 ? 'pass' : hardscapePct <= 70 ? 'warn' : 'fail',
+      measured: `${hardscapePct}% of yard`,
+      required: '≤ 55% ideal (permeable lawn/beds balance)',
+      message:
+        hardscapePct <= 55
+          ? 'Healthy balance of patio/hardscape and permeable lawn or garden space.'
+          : hardscapePct <= 70
+            ? 'Hardscape coverage is high; consider permeable gravel or additional planting beds.'
+            : 'Excessive impervious coverage (> 70%); add greenery or permeable surfaces for drainage.',
+      elementIds: [],
+    });
+
+    const plantCount = elements.filter((e) => e.category === 'landscape').length;
+    const hasShade = elements.some((e) => e.type === 'pergola' || e.type === 'tree_canopy');
+    checks.push({
+      id: 'site-shade-greenery',
+      code: 'SITE-02',
+      title: 'Shade & Landscape Planting Balance',
+      category: 'clearances',
+      status: plantCount >= 2 && hasShade ? 'pass' : plantCount >= 1 || hasShade ? 'warn' : 'fail',
+      measured: `${plantCount} planting(s) · ${hasShade ? 'Shade present' : 'No shade'}`,
+      required: '≥ 2 plantings + pergola or shade tree',
+      message:
+        plantCount >= 2 && hasShade
+          ? 'Yard pairs architectural shade (pergola/trees) with layered plantings.'
+          : 'Add a shade tree, pergola, raised beds, or privacy hedges to soften the hardscape.',
+      elementIds: [],
+    });
+
+    const firePits = elements.filter((e) => e.type === 'fire_pit');
+    const pergolas = elements.filter((e) => e.type === 'pergola');
+    if (firePits.length > 0) {
+      const underPergola = firePits.some((fp) => {
+        const fRect = getElementFootprint(fp);
+        return pergolas.some((pg) => rectsOverlap(fRect, getElementFootprint(pg), -6));
+      });
+      checks.push({
+        id: 'site-fire-safety',
+        code: 'SITE-03',
+        title: 'Fire Pit Overhead & Fence Clearance',
+        category: 'appliance',
+        status: underPergola ? 'fail' : 'pass',
+        measured: underPergola ? 'Under pergola' : 'Open sky',
+        required: 'Unobstructed sky above fire pit',
+        message: underPergola
+          ? 'Fire pit overlaps an overhead pergola — relocate to open sky for fire safety.'
+          : 'Fire pit is positioned cleanly under open sky.',
+        elementIds: firePits.map((f) => f.id),
+      });
+    }
   }
 
-  // 3. Appliance Landing Zones
-  if (sinkEl) {
+  // 3. Appliance Landing Zones (Kitchen only)
+  if (spaceType === 'kitchen' && sinkEl) {
     const baseSink =
       elements.find(
         (e) =>
@@ -433,7 +573,7 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     });
   }
 
-  if (cookEl) {
+  if (spaceType === 'kitchen' && cookEl) {
     const lz = measureLandingZones(cookEl, elements);
     const maxSide = Math.max(lz.leftIn, lz.rightIn);
     const minSide = Math.min(lz.leftIn, lz.rightIn);
@@ -454,7 +594,7 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     });
   }
 
-  if (fridgeEl) {
+  if (spaceType === 'kitchen' && fridgeEl) {
     const lz = measureLandingZones(fridgeEl, elements);
     const bestAdjacent = Math.max(lz.leftIn, lz.rightIn);
     // Or an island within 48" across from fridge counts under NKBA!
@@ -478,8 +618,8 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     });
   }
 
-  // 4. Dishwasher Proximity to Sink
-  if (dwEl && sinkEl) {
+  // 4. Dishwasher Proximity to Sink (Kitchen only)
+  if (spaceType === 'kitchen' && dwEl && sinkEl) {
     const dist = rectGap(getElementFootprint(dwEl), getElementFootprint(sinkEl));
     const ok = dist <= 36;
     checks.push({
@@ -561,32 +701,34 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
     });
   }
 
-  // 7. NEC 210.52 Countertop GFCI Check
-  const gfciCount = option.mep.filter((m) => m.type === 'gfci_outlet').length;
-  const counterLinearFt =
-    elements
-      .filter((e) => e.countertop && e.category !== 'upper_cabinet')
-      .reduce((acc, e) => acc + e.width, 0) / 12;
-  const recommendedGfci = Math.max(2, Math.ceil(counterLinearFt / 4));
-  checks.push({
-    id: 'nec-gfci-outlets',
-    code: 'NEC-210.52',
-    title: 'Countertop GFCI Receptacle Coverage',
-    category: 'mep',
-    status:
-      gfciCount >= recommendedGfci
-        ? 'pass'
-        : gfciCount >= Math.max(1, recommendedGfci - 1)
-          ? 'warn'
-          : 'fail',
-    measured: `${gfciCount} GFCI outlet(s)`,
-    required: `≥ ${recommendedGfci} (no point > 24" from outlet)`,
-    message:
-      gfciCount >= recommendedGfci
-        ? 'Countertop GFCI count satisfies NEC 210.52 small-appliance circuit coverage.'
-        : 'Add more countertop GFCI outlets (or run Auto-Generate MEP) to satisfy NEC spacing.',
-    elementIds: [],
-  });
+  // 7. NEC 210.52 Countertop GFCI Check (Kitchen only)
+  if (spaceType === 'kitchen') {
+    const gfciCount = option.mep.filter((m) => m.type === 'gfci_outlet').length;
+    const counterLinearFt =
+      elements
+        .filter((e) => e.countertop && e.category !== 'upper_cabinet')
+        .reduce((acc, e) => acc + e.width, 0) / 12;
+    const recommendedGfci = Math.max(2, Math.ceil(counterLinearFt / 4));
+    checks.push({
+      id: 'nec-gfci-outlets',
+      code: 'NEC-210.52',
+      title: 'Countertop GFCI Receptacle Coverage',
+      category: 'mep',
+      status:
+        gfciCount >= recommendedGfci
+          ? 'pass'
+          : gfciCount >= Math.max(1, recommendedGfci - 1)
+            ? 'warn'
+            : 'fail',
+      measured: `${gfciCount} GFCI outlet(s)`,
+      required: `≥ ${recommendedGfci} (no point > 24" from outlet)`,
+      message:
+        gfciCount >= recommendedGfci
+          ? 'Countertop GFCI count satisfies NEC 210.52 small-appliance circuit coverage.'
+          : 'Add more countertop GFCI outlets (or run Auto-Generate MEP) to satisfy NEC spacing.',
+      elementIds: [],
+    });
+  }
 
   // 8. Compute Metrics & Rough Cost Estimate
   let countertopAreaSqIn = 0;
@@ -624,18 +766,22 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
       storageVolumeCuIn += el.width * el.depth * el.height * 0.85;
       cabinetCount++;
       cabinetsCost += unitCost;
-    } else if (el.category === 'tall_cabinet') {
+    } else if (el.category === 'tall_cabinet' || el.category === 'closet') {
       tallLinearIn += el.width;
-      storageVolumeCuIn += el.width * el.depth * (el.height - 4) * 0.84;
+      storageVolumeCuIn += el.width * el.depth * Math.max(12, el.height - 4) * 0.84;
       cabinetCount++;
       cabinetsCost += unitCost;
-    } else if (el.category === 'appliance') {
+    } else if (el.category === 'hardscape' || el.category === 'structure') {
+      cabinetCount++;
+      cabinetsCost += unitCost;
+    } else if (el.category === 'appliance' || el.category === 'outdoor') {
       applianceCount++;
       appliancesCost += unitCost;
     } else if (
       el.category === 'fixture' ||
       el.category === 'seating' ||
-      el.category === 'furniture'
+      el.category === 'furniture' ||
+      el.category === 'landscape'
     ) {
       fixturesCost += unitCost;
     }
@@ -647,12 +793,18 @@ export function analyzeOption(project: Project, option: DesignOption): OptionAna
   };
 
   const countertopSqFt = countertopAreaSqIn * SQ_FT_PER_SQ_IN;
-  const countertopCost = Math.round(countertopSqFt * (catalog.countertop_sqft?.unitCost ?? 115));
+  const countertopCost =
+    spaceType === 'exterior'
+      ? 0
+      : Math.round(countertopSqFt * (catalog.countertop_sqft?.unitCost ?? 115));
 
-  // Backsplash area: perimeter base runs (excluding islands) × 18" height
-  const perimeterBaseIn = elements
-    .filter((e) => e.countertop && e.category !== 'island')
-    .reduce((sum, e) => sum + e.width, 0);
+  // Backsplash area: perimeter base runs (excluding islands) × 18" height (Kitchen only)
+  const perimeterBaseIn =
+    spaceType === 'kitchen'
+      ? elements
+          .filter((e) => e.countertop && e.category !== 'island')
+          .reduce((sum, e) => sum + e.width, 0)
+      : 0;
   const backsplashSqFt = (perimeterBaseIn * 18) * SQ_FT_PER_SQ_IN;
   const backsplashCost = Math.round(backsplashSqFt * (catalog.backsplash_sqft?.unitCost ?? 34));
 

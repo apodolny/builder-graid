@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   ProjectSchema,
   type Project,
+  type SpaceType,
   type UiFocusEvent,
 } from '../shared/schema.js';
 import { createStarterProject } from '../shared/templates.js';
@@ -11,6 +12,7 @@ import { createStarterProject } from '../shared/templates.js';
 export interface ProjectSummary {
   id: string;
   name: string;
+  spaceType: SpaceType;
   description: string;
   address: string;
   units: 'imperial' | 'metric';
@@ -85,6 +87,7 @@ export class ProjectStore extends EventEmitter {
       .map((p) => ({
         id: p.id,
         name: p.meta.name,
+        spaceType: p.meta.spaceType ?? 'kitchen',
         description: p.meta.description,
         address: p.meta.address,
         units: p.meta.units,

@@ -53,6 +53,10 @@ const FLOOR_PATTERNS: Array<{ value: SurfacePattern; label: string }> = [
   { value: 'floor_herringbone', label: 'Herringbone' },
   { value: 'floor_terrazzo', label: 'Terrazzo' },
   { value: 'floor_slate', label: 'Slate Tile' },
+  { value: 'floor_lawn', label: 'Grass Lawn' },
+  { value: 'floor_pavers', label: 'Stone Pavers' },
+  { value: 'floor_gravel', label: 'Gravel / DG' },
+  { value: 'floor_deck', label: 'Cedar Deck' },
   { value: 'solid', label: 'Solid' },
 ];
 

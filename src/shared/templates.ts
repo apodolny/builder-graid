@@ -9,6 +9,7 @@ import type {
   Project,
   RoomShell,
   Rotation,
+  SpaceType,
   Wall,
 } from './schema.js';
 
@@ -74,6 +75,191 @@ export function createStandardWalls(width: number, depth: number, ceilingHeight 
   ];
 }
 
+export function createExteriorWalls(
+  width: number,
+  depth: number,
+  houseHeight = 108,
+  fenceHeight = 72
+): Wall[] {
+  return [
+    {
+      id: 'wall-north',
+      label: 'House Facade (North)',
+      side: 'north',
+      x1: 0,
+      y1: 0,
+      x2: width,
+      y2: 0,
+      thickness: 8,
+      height: houseHeight,
+      structural: true,
+      exterior: true,
+    },
+    {
+      id: 'wall-east',
+      label: 'East Fence',
+      side: 'east',
+      x1: width,
+      y1: 0,
+      x2: width,
+      y2: depth,
+      thickness: 3,
+      height: fenceHeight,
+      structural: false,
+      exterior: true,
+    },
+    {
+      id: 'wall-south',
+      label: 'South Fence',
+      side: 'south',
+      x1: width,
+      y1: depth,
+      x2: 0,
+      y2: depth,
+      thickness: 3,
+      height: fenceHeight,
+      structural: false,
+      exterior: true,
+    },
+    {
+      id: 'wall-west',
+      label: 'West Fence',
+      side: 'west',
+      x1: 0,
+      y1: depth,
+      x2: 0,
+      y2: 0,
+      thickness: 3,
+      height: fenceHeight,
+      structural: false,
+      exterior: true,
+    },
+  ];
+}
+
+export function createDefaultRoomShell(
+  spaceType: SpaceType,
+  widthIn?: number,
+  depthIn?: number,
+  ceilingHeightIn?: number
+): RoomShell {
+  if (spaceType === 'exterior') {
+    const w = widthIn ?? 360; // 30'-0"
+    const d = depthIn ?? 288; // 24'-0"
+    const ch = ceilingHeightIn ?? 108; // 9'-0" house eaves
+    const walls = createExteriorWalls(w, d, ch, 72);
+    const openings: Opening[] = [
+      {
+        id: 'open-slider-north',
+        wallId: 'wall-north',
+        type: 'cased_opening',
+        label: 'Patio Slider',
+        offset: Math.max(24, Math.round(w * 0.22)),
+        width: Math.min(96, Math.max(60, Math.round(w * 0.28))),
+        height: 84,
+        sillHeight: 0,
+        swingDirection: 'none',
+      },
+      {
+        id: 'open-win-north',
+        wallId: 'wall-north',
+        type: 'window',
+        label: 'Kitchen Window',
+        offset: Math.max(120, Math.round(w * 0.62)),
+        width: Math.min(60, Math.max(36, Math.round(w * 0.18))),
+        height: 44,
+        sillHeight: 42,
+        swingDirection: 'none',
+      },
+      {
+        id: 'open-gate-east',
+        wallId: 'wall-east',
+        type: 'cased_opening',
+        label: 'Side Yard Gate',
+        offset: 24,
+        width: 42,
+        height: 68,
+        sillHeight: 0,
+        swingDirection: 'none',
+      },
+    ];
+    return {
+      width: w,
+      depth: d,
+      ceilingHeight: ch,
+      wallThickness: 4.5,
+      walls,
+      openings,
+    };
+  }
+
+  if (spaceType === 'closet') {
+    const w = widthIn ?? 120; // 10'-0"
+    const d = depthIn ?? 108; // 9'-0"
+    const ch = ceilingHeightIn ?? 96; // 8'-0"
+    const walls = createStandardWalls(w, d, ch);
+    const doorW = Math.min(34, Math.max(28, Math.round(w * 0.3)));
+    const openings: Opening[] = [
+      {
+        id: 'open-closet-entry',
+        wallId: 'wall-south',
+        type: 'door',
+        label: 'Closet Entry',
+        offset: Math.max(12, Math.round((w - doorW) / 2)),
+        width: doorW,
+        height: 80,
+        sillHeight: 0,
+        swingDirection: 'out-left',
+      },
+    ];
+    return {
+      width: w,
+      depth: d,
+      ceilingHeight: ch,
+      wallThickness: 4.5,
+      walls,
+      openings,
+    };
+  }
+
+  const w = widthIn ?? 168;
+  const d = depthIn ?? 144;
+  const ch = ceilingHeightIn ?? 96;
+  const walls = createStandardWalls(w, d, ch);
+  const openings: Opening[] = [
+    {
+      id: 'open-win-north',
+      wallId: 'wall-north',
+      type: 'window',
+      label: 'Window',
+      offset: Math.max(24, Math.round(w * 0.32)),
+      width: Math.min(60, Math.round(w * 0.3)),
+      height: 44,
+      sillHeight: 42,
+      swingDirection: 'none',
+    },
+    {
+      id: 'open-door-south',
+      wallId: 'wall-south',
+      type: 'door',
+      label: 'Entry',
+      offset: Math.max(16, Math.round(w * 0.65)),
+      width: 34,
+      height: 80,
+      sillHeight: 0,
+      swingDirection: 'in-left',
+    },
+  ];
+  return {
+    width: w,
+    depth: d,
+    ceilingHeight: ch,
+    wallThickness: 4.5,
+    walls,
+    openings,
+  };
+}
+
 function fromCatalog(
   key: string,
   overrides: Partial<KitchenElement> & { x: number; y: number }
@@ -100,6 +286,9 @@ function fromCatalog(
     drawers: overrides.drawers ?? item.drawers,
     hingeSide: overrides.hingeSide ?? item.hingeSide,
     doorStyle: overrides.doorStyle ?? item.doorStyle,
+    doorMechanism: overrides.doorMechanism ?? item.doorMechanism,
+    doorsOpen: overrides.doorsOpen ?? item.doorsOpen,
+    interiorConfig: overrides.interiorConfig ?? (item.interiorConfig ? { ...item.interiorConfig } : undefined),
     panelReady: overrides.panelReady ?? item.panelReady,
     interiorLight: overrides.interiorLight ?? item.interiorLight,
     drawerHeights: overrides.drawerHeights ?? item.drawerHeights,
@@ -107,6 +296,9 @@ function fromCatalog(
     countertop: overrides.countertop ?? item.countertop,
     overhang: overrides.overhang ?? item.overhang,
     backFace: overrides.backFace ?? item.backFace,
+    customModel: overrides.customModel ?? (item.customModel ? { ...item.customModel } : undefined),
+    purpose: overrides.purpose,
+    material: overrides.material,
     finish: overrides.finish,
     notes: overrides.notes,
     unitCost: overrides.unitCost ?? item.defaultCost,
@@ -428,7 +620,31 @@ export function autoGenerateMep(room: RoomShell, option: DesignOption): MepItem[
   return mep;
 }
 
-export type LayoutStyle = 'l_shape_island' | 'u_shape_peninsula' | 'galley_pantry' | 'single_wall_island';
+export type LayoutStyle =
+  | 'l_shape_island'
+  | 'u_shape_peninsula'
+  | 'galley_pantry'
+  | 'single_wall_island'
+  | 'walk_in_u_closet'
+  | 'walk_in_island_closet'
+  | 'reach_in_closet'
+  | 'backyard_patio_lounge'
+  | 'pool_courtyard'
+  | 'garden_retreat';
+
+export function getDefaultLayoutStyle(spaceType: SpaceType): LayoutStyle {
+  if (spaceType === 'closet') return 'walk_in_u_closet';
+  if (spaceType === 'exterior') return 'backyard_patio_lounge';
+  return 'l_shape_island';
+}
+
+export function generateSpaceOption(
+  room: RoomShell,
+  style: LayoutStyle,
+  name?: string
+): DesignOption {
+  return generateKitchenOption(room, style, name);
+}
 
 export function generateKitchenOption(
   room: RoomShell,
@@ -596,6 +812,464 @@ export function generateKitchenOption(
     );
   }
 
+  // ==================== CLOSET & DRESSING ROOM TEMPLATES ====================
+  if (style === 'walk_in_u_closet' || style === 'walk_in_island_closet') {
+    const isIslandCloset = style === 'walk_in_island_closet';
+    const northUsableStart = 22;
+    const northUsableEnd = Math.max(northUsableStart + 48, W - 22);
+    const northSpan = northUsableEnd - northUsableStart;
+    const centerTowerW = Math.min(36, Math.max(24, Math.round(northSpan * 0.42)));
+    const centerX = Math.round(northUsableStart + (northSpan - centerTowerW) / 2);
+
+    elements.push(
+      fromCatalog('closet_drawer_tower_30', {
+        x: centerX,
+        y: 0,
+        width: centerTowerW,
+        rotation: 0,
+        wallId: 'wall-north',
+        purpose: 'Sweaters & Folded Basics',
+      })
+    );
+    const leftGap = centerX - northUsableStart;
+    if (leftGap >= 20) {
+      elements.push(
+        fromCatalog('closet_shoe_tower_24', {
+          x: northUsableStart,
+          y: 0,
+          width: Math.min(28, leftGap),
+          rotation: 0,
+          wallId: 'wall-north',
+          purpose: 'Everyday Shoes & Boots',
+        })
+      );
+    }
+    const rightStart = centerX + centerTowerW;
+    const rightGap = northUsableEnd - rightStart;
+    if (rightGap >= 20) {
+      elements.push(
+        fromCatalog('closet_shelves_24', {
+          x: rightStart,
+          y: 0,
+          width: Math.min(28, rightGap),
+          rotation: 0,
+          wallId: 'wall-north',
+          purpose: 'Handbags & Accessories',
+        })
+      );
+    }
+
+    let wy = 0;
+    const westMax = Math.max(48, D - 18);
+    if (wy + 36 <= westMax) {
+      elements.push(
+        fromCatalog('closet_double_hang_36', {
+          x: 0,
+          y: wy,
+          rotation: 270,
+          wallId: 'wall-west',
+          purpose: 'Shirts & Jackets (Double Hang)',
+        })
+      );
+      wy += 36;
+    }
+    if (wy + 30 <= westMax) {
+      elements.push(
+        fromCatalog('closet_single_hang_30', {
+          x: 0,
+          y: wy,
+          rotation: 270,
+          wallId: 'wall-west',
+          purpose: 'Coats & Dresses (Long Hang)',
+        })
+      );
+      wy += 30;
+    }
+    if (wy + 24 <= westMax) {
+      elements.push(
+        fromCatalog('closet_hamper_24', {
+          x: 0,
+          y: wy,
+          rotation: 270,
+          wallId: 'wall-west',
+          purpose: 'Dual Laundry Hamper',
+        })
+      );
+    }
+
+    let ey = 0;
+    const eastMax = Math.max(48, D - 18);
+    if (ey + 36 <= eastMax) {
+      elements.push(
+        fromCatalog('closet_double_hang_36', {
+          x: W - 22,
+          y: ey,
+          rotation: 90,
+          wallId: 'wall-east',
+          purpose: 'Trousers & Blouses (Double Hang)',
+        })
+      );
+      ey += 36;
+    }
+    if (ey + 30 <= eastMax) {
+      const segW = Math.min(30, eastMax - ey);
+      elements.push(
+        fromCatalog('closet_double_hang_24', {
+          x: W - 22,
+          y: ey,
+          width: segW,
+          rotation: 90,
+          wallId: 'wall-east',
+          purpose: 'Seasonal Hanging',
+        })
+      );
+      ey += segW;
+    }
+    if (ey + 24 <= eastMax) {
+      elements.push(
+        fromCatalog('full_mirror_24', {
+          x: W - 2,
+          y: ey + 2,
+          rotation: 90,
+          wallId: 'wall-east',
+        })
+      );
+    }
+
+    if (isIslandCloset && W >= 112 && D >= 104) {
+      const islW = Math.min(54, Math.max(36, W - 84));
+      const islD = Math.min(26, Math.max(22, D - 82));
+      elements.push(
+        fromCatalog('closet_island_48', {
+          x: Math.round((W - islW) / 2),
+          y: Math.round((D - islD) / 2),
+          width: islW,
+          depth: islD,
+          rotation: 0,
+          purpose: 'Watches, Jewelry & Accessories',
+        })
+      );
+    } else if (W >= 88 && D >= 84) {
+      const benchW = Math.min(42, Math.max(30, W - 64));
+      elements.push(
+        fromCatalog('closet_bench_42', {
+          x: Math.round((W - benchW) / 2),
+          y: Math.round(D * 0.52),
+          width: benchW,
+          rotation: 0,
+        })
+      );
+    }
+
+    return {
+      id: makeId('opt'),
+      name:
+        name ??
+        (isIslandCloset
+          ? 'Boutique Walk-In + Valet Island'
+          : 'Walk-In U-Shape Closet'),
+      summary: isIslandCloset
+        ? 'Perimeter built-in oak wardrobe towers with illuminated shoe & sweater display plus a central glass-top jewelry island.'
+        : 'High-capacity U-shape walk-in closet balancing double-hang, long-hang, shoe display, drawers, and a central dressing bench.',
+      finishPalette: {
+        cabinetColor: 'Warm White Oak / Linen Interior',
+        countertopMaterial: 'Honed Calacatta Marble & Clear Glass',
+        backsplashMaterial: 'Warm Plaster Wall',
+        hardwareFinish: 'Brushed Brass',
+        materials: {
+          baseCabinets: { color: '#d5be9e', pattern: 'wood_oak' },
+          upperCabinets: { color: '#d5be9e', pattern: 'wood_oak' },
+          tallCabinets: { color: '#d5be9e', pattern: 'wood_oak' },
+          island: { color: '#cbb18d', pattern: 'wood_oak' },
+          shelves: { color: '#dfc9aa', pattern: 'wood_oak' },
+          floor: { color: '#c4a47e', pattern: 'floor_oak_plank' },
+          walls: { color: '#f6f3ee', pattern: 'solid' },
+          hardware: { color: '#c8a258', pattern: 'metal_brass', metalness: 0.84, roughness: 0.28 },
+        },
+      },
+      wallOverrides: [],
+      openingOverrides: [],
+      elements,
+      mep: [
+        {
+          id: makeId('mep'),
+          category: 'lighting',
+          type: 'recessed_light',
+          label: '4" LED Can',
+          x: Math.round(W * 0.35),
+          y: Math.round(D * 0.45),
+          elevation: room.ceilingHeight,
+        },
+        {
+          id: makeId('mep'),
+          category: 'lighting',
+          type: 'recessed_light',
+          label: '4" LED Can',
+          x: Math.round(W * 0.65),
+          y: Math.round(D * 0.45),
+          elevation: room.ceilingHeight,
+        },
+      ],
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  if (style === 'reach_in_closet') {
+    const centerW = Math.min(30, Math.max(20, Math.round(W * 0.32)));
+    const sideW = Math.max(20, Math.floor((W - centerW) / 2));
+    elements.push(
+      fromCatalog('closet_double_hang_36', {
+        x: 0,
+        y: 0,
+        width: sideW,
+        rotation: 0,
+        wallId: 'wall-north',
+        purpose: 'Shirts & Pants (Double Hang)',
+      }),
+      fromCatalog('closet_drawer_tower_30', {
+        x: sideW,
+        y: 0,
+        width: centerW,
+        rotation: 0,
+        wallId: 'wall-north',
+        purpose: 'Folded Basics & Drawers',
+      }),
+      fromCatalog('closet_single_hang_30', {
+        x: sideW + centerW,
+        y: 0,
+        width: Math.max(18, W - sideW - centerW),
+        rotation: 0,
+        wallId: 'wall-north',
+        purpose: 'Coats & Dresses (Long Hang)',
+      })
+    );
+    return {
+      id: makeId('opt'),
+      name: name ?? 'Organized Reach-In Closet',
+      summary: 'Balanced reach-in wardrobe wall with center drawer tower flanked by double-hang and long-hang rods.',
+      finishPalette: {
+        cabinetColor: 'Warm White Oak',
+        countertopMaterial: 'None',
+        backsplashMaterial: 'Painted Drywall',
+        hardwareFinish: 'Brushed Brass',
+        materials: {
+          baseCabinets: { color: '#d5be9e', pattern: 'wood_oak' },
+          shelves: { color: '#dfc9aa', pattern: 'wood_oak' },
+          floor: { color: '#c4a47e', pattern: 'floor_oak_plank' },
+          walls: { color: '#f6f3ee', pattern: 'solid' },
+          hardware: { color: '#c8a258', pattern: 'metal_brass', metalness: 0.84, roughness: 0.28 },
+        },
+      },
+      wallOverrides: [],
+      openingOverrides: [],
+      elements,
+      mep: [
+        {
+          id: makeId('mep'),
+          category: 'lighting',
+          type: 'recessed_light',
+          label: '4" LED Can',
+          x: Math.round(W / 2),
+          y: Math.round(D / 2),
+          elevation: room.ceilingHeight,
+        },
+      ],
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  // ==================== EXTERIOR LANDSCAPING & YARD TEMPLATES ====================
+  if (
+    style === 'backyard_patio_lounge' ||
+    style === 'pool_courtyard' ||
+    style === 'garden_retreat'
+  ) {
+    if (style === 'backyard_patio_lounge') {
+      const patioW = Math.min(180, Math.round(W * 0.52));
+      const patioD = Math.min(132, Math.round(D * 0.46));
+      const patioX = Math.max(24, Math.round(W * 0.08));
+
+      elements.push(
+        fromCatalog('patio_paver_144', {
+          x: patioX,
+          y: 6,
+          width: patioW,
+          depth: patioD,
+          rotation: 0,
+        }),
+        fromCatalog('pergola_144', {
+          x: patioX + 6,
+          y: 12,
+          width: patioW - 12,
+          depth: patioD - 12,
+          rotation: 0,
+        }),
+        ...buildDiningSetElements({
+          shape: 'rectangular',
+          x: patioX + Math.round((patioW - 72) / 2),
+          y: 44,
+          width: 72,
+          depth: 36,
+          chairCount: 6,
+          name: 'Outdoor Teak Dining Table',
+          code: 'ODT72',
+        }).elements
+      );
+
+      const bbqX = Math.min(W - 96, patioX + patioW + 24);
+      if (bbqX + 84 <= W - 8) {
+        elements.push(
+          fromCatalog('outdoor_kitchen_84', {
+            x: bbqX,
+            y: 8,
+            rotation: 0,
+            wallId: 'wall-north',
+            purpose: 'Outdoor BBQ & Prep Bar',
+          })
+        );
+      }
+
+      const courtW = Math.min(132, Math.round(W * 0.38));
+      const courtD = Math.min(114, Math.round(D * 0.4));
+      const courtX = Math.max(patioX + 60, W - courtW - 24);
+      const courtY = Math.max(patioD + 22, D - courtD - 24);
+      elements.push(
+        fromCatalog('gravel_court_120', {
+          x: courtX,
+          y: courtY,
+          width: courtW,
+          depth: courtD,
+          rotation: 0,
+        }),
+        fromCatalog('fire_pit_42', {
+          x: courtX + Math.round((courtW - 42) / 2),
+          y: courtY + Math.round((courtD - 42) / 2) - 8,
+          rotation: 0,
+        }),
+        fromCatalog('outdoor_sofa_84', {
+          x: courtX + Math.round((courtW - 84) / 2),
+          y: courtY + courtD - 36,
+          rotation: 180,
+        }),
+        fromCatalog('raised_bed_72', { x: 24, y: D - 62, rotation: 0 }),
+        fromCatalog('tree_canopy_84', { x: 18, y: Math.min(D - 150, patioD + 16), rotation: 0 }),
+        fromCatalog('privacy_hedge_72', { x: W - 26, y: Math.round(D * 0.34), rotation: 90 }),
+        fromCatalog('ornamental_shrub_30', { x: patioX + patioW + 14, y: patioD - 18, rotation: 0 })
+      );
+    } else if (style === 'pool_courtyard') {
+      const deckW = Math.min(156, Math.round(W * 0.44));
+      const deckD = Math.min(108, Math.round(D * 0.38));
+      elements.push(
+        fromCatalog('wood_deck_144', { x: 24, y: 6, width: deckW, depth: deckD, rotation: 0 }),
+        fromCatalog('pergola_144', { x: 30, y: 12, width: deckW - 12, depth: deckD - 12, rotation: 0 }),
+        fromCatalog('outdoor_sofa_84', { x: 54, y: 24, rotation: 0 }),
+        fromCatalog('outdoor_kitchen_84', {
+          x: Math.min(W - 96, 24 + deckW + 24),
+          y: 8,
+          rotation: 0,
+          wallId: 'wall-north',
+          purpose: 'Poolside BBQ Bar',
+        }),
+        fromCatalog('patio_paver_144', {
+          x: 24,
+          y: deckD + 22,
+          width: Math.min(W - 48, 288),
+          depth: Math.min(132, D - deckD - 42),
+          rotation: 0,
+        }),
+        fromCatalog('swimming_pool_168', {
+          x: Math.round(W * 0.36),
+          y: deckD + 38,
+          width: Math.min(168, Math.round(W * 0.46)),
+          depth: Math.min(96, Math.max(72, D - deckD - 74)),
+          rotation: 0,
+        }),
+        fromCatalog('lounge_chair', { x: 36, y: deckD + 44, rotation: 0 }),
+        fromCatalog('lounge_chair', { x: 74, y: deckD + 44, rotation: 0 }),
+        fromCatalog('tree_canopy_84', { x: W - 98, y: deckD + 28, rotation: 0 }),
+        fromCatalog('planter_box_48', { x: 36, y: D - 28, rotation: 180 }),
+        fromCatalog('planter_box_48', { x: 96, y: D - 28, rotation: 180 })
+      );
+    } else {
+      elements.push(
+        fromCatalog('patio_paver_144', { x: 36, y: 6, width: 144, depth: 96, rotation: 0 }),
+        ...buildDiningSetElements({
+          shape: 'round',
+          x: 84,
+          y: 30,
+          width: 48,
+          chairCount: 4,
+          name: 'Garden Bistro Table',
+          code: 'BIST48',
+        }).elements,
+        fromCatalog('walkway_path_96', { x: 92, y: 104, width: 36, depth: 72, rotation: 0 }),
+        fromCatalog('gravel_court_120', {
+          x: Math.round(W * 0.48),
+          y: Math.round(D * 0.36),
+          width: 120,
+          depth: 120,
+          rotation: 0,
+        }),
+        fromCatalog('fire_pit_42', {
+          x: Math.round(W * 0.48) + 39,
+          y: Math.round(D * 0.36) + 39,
+          rotation: 0,
+        }),
+        fromCatalog('raised_bed_72', { x: 24, y: D - 108, rotation: 0 }),
+        fromCatalog('raised_bed_72', { x: 24, y: D - 56, rotation: 0 }),
+        fromCatalog('raised_bed_72', { x: 112, y: D - 56, rotation: 0 }),
+        fromCatalog('tree_canopy_84', { x: W - 102, y: 24, rotation: 0 }),
+        fromCatalog('privacy_hedge_72', { x: W - 26, y: Math.round(D * 0.55), rotation: 90 }),
+        fromCatalog('ornamental_shrub_30', { x: 196, y: 26, rotation: 0 })
+      );
+    }
+
+    const titleMap: Record<string, string> = {
+      backyard_patio_lounge: 'Backyard Patio, Pergola & Fire Pit',
+      pool_courtyard: 'Plunge Pool Courtyard & Sun Deck',
+      garden_retreat: 'Edible Garden, Raised Beds & Fire Court',
+    };
+    const summaryMap: Record<string, string> = {
+      backyard_patio_lounge:
+        'Indoor-outdoor stone terrace under a cedar pergola, built-in BBQ grill bar, gravel fire-pit lounge, raised veggie beds, and shade canopy.',
+      pool_courtyard:
+        'Resort-inspired plunge pool framed by limestone pavers, slatted cedar sun deck with pergola, poolside loungers, and built-in outdoor kitchen.',
+      garden_retreat:
+        'Lush backyard sanctuary with flagstone bistro patio, cedar raised garden beds, permeable gravel fire-pit court, and layered plantings.',
+    };
+
+    return {
+      id: makeId('opt'),
+      name: name ?? titleMap[style],
+      summary: summaryMap[style],
+      finishPalette: {
+        cabinetColor: 'Western Red Cedar & Honed Limestone',
+        countertopMaterial: 'Honed Concrete / Bluestone',
+        backsplashMaterial: 'Warm Architectural Stucco',
+        hardwareFinish: 'Matte Black Exterior Steel',
+        materials: {
+          floor: { color: '#5b8a47', secondaryColor: '#487336', pattern: 'floor_lawn' },
+          walls: { color: '#e8e2d7', pattern: 'exterior_stucco' },
+          baseCabinets: { color: '#b47a4c', pattern: 'exterior_cedar' },
+          shelves: { color: '#b47a4c', pattern: 'exterior_cedar' },
+          countertops: { color: '#d4cfc5', pattern: 'stone_concrete' },
+          hardware: { color: '#272a30', pattern: 'metal_black', metalness: 0.6, roughness: 0.4 },
+        },
+      },
+      wallOverrides: [],
+      openingOverrides: [],
+      elements,
+      mep: [],
+      annotations: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
   const defaultNames: Record<LayoutStyle, { name: string; summary: string }> = {
     l_shape_island: {
       name: 'Option A — L-Shape + 7\' Island',
@@ -616,6 +1290,12 @@ export function generateKitchenOption(
       name: 'Single-Wall + Social Island',
       summary: 'Streamlined open-concept wall run with central prep & sink island.',
     },
+    walk_in_u_closet: { name: 'Walk-In U-Shape Closet', summary: '' },
+    walk_in_island_closet: { name: 'Boutique Walk-In + Valet Island', summary: '' },
+    reach_in_closet: { name: 'Organized Reach-In Closet', summary: '' },
+    backyard_patio_lounge: { name: 'Backyard Patio, Pergola & Fire Pit', summary: '' },
+    pool_courtyard: { name: 'Plunge Pool Courtyard & Sun Deck', summary: '' },
+    garden_retreat: { name: 'Edible Garden & Fire Court', summary: '' },
   };
 
   const opt: DesignOption = {
@@ -743,6 +1423,7 @@ export function createStarterProject(): Project {
     id: 'maple-st-kitchen',
     meta: {
       name: 'Maple St. Kitchen Remodel',
+      spaceType: 'kitchen',
       description:
         'Full gut remodel comparing L-Shape Island, U-Shape Peninsula, and Chef\'s Galley options within the existing 15\' × 13\' shell.',
       address: '412 Maple St, Portland, OR',

@@ -3,6 +3,9 @@ import { z } from 'zod';
 export const UnitSystemSchema = z.enum(['imperial', 'metric']);
 export type UnitSystem = z.infer<typeof UnitSystemSchema>;
 
+export const SpaceTypeSchema = z.enum(['kitchen', 'closet', 'exterior']);
+export type SpaceType = z.infer<typeof SpaceTypeSchema>;
+
 export const RotationSchema = z.union([
   z.literal(0),
   z.literal(90),
@@ -66,6 +69,11 @@ export const ElementCategorySchema = z.enum([
   'appliance',
   'fixture',
   'seating',
+  'closet',
+  'hardscape',
+  'structure',
+  'landscape',
+  'outdoor',
 ]);
 export type ElementCategory = z.infer<typeof ElementCategorySchema>;
 
@@ -101,6 +109,36 @@ export const ElementTypeSchema = z.enum([
   'dining_chair',
   'dining_bench',
   'custom_appliance',
+  // Closet & Dressing Room elements
+  'closet_single_hang',
+  'closet_double_hang',
+  'closet_shelves',
+  'closet_shoe_tower',
+  'closet_drawer_tower',
+  'closet_hamper',
+  'closet_island',
+  'closet_bench',
+  'vanity_desk',
+  'full_mirror',
+  // Exterior Landscaping, Hardscape, Structures & Outdoor Living
+  'patio_paver',
+  'wood_deck',
+  'walkway_path',
+  'gravel_court',
+  'swimming_pool',
+  'hot_tub',
+  'pergola',
+  'privacy_fence',
+  'retaining_wall',
+  'outdoor_kitchen',
+  'fire_pit',
+  'outdoor_sofa',
+  'lounge_chair',
+  'raised_bed',
+  'planter_box',
+  'tree_canopy',
+  'privacy_hedge',
+  'ornamental_shrub',
 ]);
 export type ElementType = z.infer<typeof ElementTypeSchema>;
 
@@ -124,6 +162,13 @@ export const SurfacePatternSchema = z.enum([
   'floor_herringbone',
   'floor_terrazzo',
   'floor_slate',
+  'floor_lawn',
+  'floor_pavers',
+  'floor_gravel',
+  'floor_deck',
+  'water_pool',
+  'exterior_stucco',
+  'exterior_cedar',
   'metal_stainless',
   'metal_brass',
   'metal_black',
@@ -454,6 +499,7 @@ export type RoomShell = z.infer<typeof RoomShellSchema>;
 
 export const ProjectMetaSchema = z.object({
   name: z.string().min(1),
+  spaceType: SpaceTypeSchema.default('kitchen'),
   description: z.string().default(''),
   address: z.string().default(''),
   client: z.string().default(''),

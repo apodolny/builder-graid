@@ -517,6 +517,39 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
     expect(pocketClose.updated.doorsOpen).toBe(false);
     expect(pocketClose.updated.interiorConfig.rolloutColumns).toBe(2);
     expect(pocketClose.updated.interiorConfig.rolloutDrawers).toBe(3);
+
+    // 3g. Create a Closet project and an Exterior Yard project via MCP and verify space-aware analysis
+    const closetProj = parseText(
+      await registry.callTool('create_project', {
+        name: 'Primary Walk-In Closet',
+        spaceType: 'closet',
+        layoutStyle: 'walk_in_u_closet',
+      })
+    );
+    expect(closetProj.spaceType).toBe('closet');
+    const closetAnalysis = parseText(
+      await registry.callTool('analyze_option', { projectId: closetProj.projectId })
+    );
+    expect(closetAnalysis.checks.some((c: { code: string }) => c.code === 'CLOSET-02')).toBe(true);
+    expect(closetAnalysis.checks.some((c: { code: string }) => c.code === 'NKBA-01')).toBe(false);
+
+    const yardProj = parseText(
+      await registry.callTool('create_project', {
+        name: 'Backyard Patio & Garden',
+        spaceType: 'exterior',
+        layoutStyle: 'backyard_patio_lounge',
+      })
+    );
+    expect(yardProj.spaceType).toBe('exterior');
+    const yardAnalysis = parseText(
+      await registry.callTool('analyze_option', { projectId: yardProj.projectId })
+    );
+    expect(yardAnalysis.checks.some((c: { code: string }) => c.code === 'SITE-01')).toBe(true);
+    expect(yardAnalysis.checks.some((c: { code: string }) => c.code === 'SITE-03')).toBe(true);
+    expect(yardAnalysis.checks.some((c: { code: string }) => c.code === 'NKBA-01')).toBe(false);
+    // Dining table on patio under pergola must not trigger false CAD-01 collisions
+    const yardCadCheck = yardAnalysis.checks.find((c: { code: string }) => c.code === 'CAD-01');
+    expect(yardCadCheck?.status).toBe('pass');
     expect(matRes.finishPalette.materials.floor.pattern).toBe('floor_herringbone');
     expect(matRes.finishPalette.materials.backsplash.pattern).toBe('tile_square');
 
