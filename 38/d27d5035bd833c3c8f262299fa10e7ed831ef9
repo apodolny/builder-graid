@@ -1,0 +1,16 @@
+src/client/components/Kitchen3DView.tsx
+  h_055fcae68c5c72 529-530,535,542,545,562,565,567-575,578-583,585,587-590,595-596,599-600,617,620,622,923,950-957
+src/client/three/buildKitchenScene.ts
+  h_055fcae68c5c72 593,595-596,599,601-604,742,744,754,760,768,3169,3171,3181-3182,3184,3187,3193,3200,3208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "38d27d5035bd833c3c8f262299fa10e7ed831ef9",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
