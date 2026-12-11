@@ -590,18 +590,18 @@ function createStandardMaterial(
   const bumpScale = !map
     ? 0
     : p.startsWith('tile_') || p === 'floor_herringbone' || p === 'floor_slate' || p === 'floor_pavers'
-      ? 0.028
+      ? 0.022
       : p.startsWith('wood_') || p === 'floor_oak_plank' || p === 'floor_walnut_plank' || p === 'floor_deck' || p === 'exterior_cedar'
-        ? 0.018
-        : 0.014;
+        ? 0.014
+        : 0.01;
   const envMapIntensity =
     spec.metalness >= 0.5
-      ? 1.35
+      ? 1.0
       : p.startsWith('stone_') || p.startsWith('tile_')
-        ? 0.78
-        : p === 'floor_lawn' || p === 'floor_gravel'
-          ? 0.28
-          : 0.52;
+        ? 0.38
+        : p.startsWith('wood_') || p === 'floor_oak_plank' || p === 'floor_walnut_plank' || p === 'floor_herringbone' || p === 'floor_deck' || p === 'exterior_cedar'
+          ? 0.22
+          : 0.12;
 
   const mat = new THREE.MeshStandardMaterial({
     color: map ? 0xffffff : spec.color,
@@ -739,9 +739,9 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
   return {
     specs,
     wall: createStandardMaterial(specs.walls, textures, materials),
-    wallTrim: track(new THREE.MeshStandardMaterial({ color: 0xfaf8f5, roughness: 0.65 })),
+    wallTrim: track(new THREE.MeshStandardMaterial({ color: 0xfaf8f5, roughness: 0.65, envMapIntensity: 0.12 })),
     floor: createStandardMaterial(specs.floor, textures, materials),
-    ceiling: track(new THREE.MeshStandardMaterial({ color: 0xfaf9f6, roughness: 0.95 })),
+    ceiling: track(new THREE.MeshStandardMaterial({ color: 0xfaf9f6, roughness: 0.95, envMapIntensity: 0.1 })),
     backsplash: createStandardMaterial(specs.backsplash, textures, materials),
     baseCabinet: createStandardMaterial(specs.baseCabinets, textures, materials),
     upperCabinet: createStandardMaterial(specs.upperCabinets, textures, materials),
@@ -751,13 +751,13 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
     toeKick: createStandardMaterial(specs.toeKicks, textures, materials),
     countertop: createStandardMaterial(specs.countertops, textures, materials),
     islandCountertop: createStandardMaterial(specs.islandCountertop, textures, materials),
-    cabinetInterior: track(new THREE.MeshStandardMaterial({ color: 0xdccbb2, roughness: 0.72 })),
+    cabinetInterior: track(new THREE.MeshStandardMaterial({ color: 0xdccbb2, roughness: 0.72, envMapIntensity: 0.15 })),
     stainless: track(
       new THREE.MeshStandardMaterial({
         color: 0xd4dae0,
         roughness: 0.24,
         metalness: 0.84,
-        envMapIntensity: 1.4,
+        envMapIntensity: 1.15,
       })
     ),
     darkGlass: track(
@@ -765,7 +765,7 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
         color: 0x161a20,
         roughness: 0.1,
         metalness: 0.45,
-        envMapIntensity: 1.25,
+        envMapIntensity: 0.95,
       })
     ),
     clearDoorGlass,
@@ -3166,7 +3166,9 @@ export function buildKitchenScene(
 
   // In Ultra PBR mode, add subtle soft daylight fill spilling through indoor window openings
   if (isUltra && !isExterior && !isEvening) {
+    let winLightCount = 0;
     for (const op of openings) {
+      if (winLightCount >= 2) break;
       if (op.type !== 'window' && op.type !== 'cased_opening') continue;
       const wallObj = walls.find((w) => w.id === op.wallId);
       if (!wallObj) continue;
@@ -3176,25 +3178,26 @@ export function buildKitchenScene(
       const nx = -uy;
       const ny = ux;
       const midOff = op.offset + op.width / 2;
-      const wx = (wallObj.x1 + ux * midOff + nx * 16) * IN_TO_FT;
-      const wz = (wallObj.y1 + uy * midOff + ny * 16) * IN_TO_FT;
+      const wx = (wallObj.x1 + ux * midOff + nx * 18) * IN_TO_FT;
+      const wz = (wallObj.y1 + uy * midOff + ny * 18) * IN_TO_FT;
       const wy = (op.sillHeight + op.height * 0.55) * IN_TO_FT;
-      const winFill = new THREE.PointLight(0xeef6ff, 3.2, 13, 1.8);
+      const winFill = new THREE.PointLight(0xeef6ff, 0.85, 11, 2.0);
       winFill.position.set(wx, wy, wz);
       root.add(winFill);
+      winLightCount++;
     }
   }
 
   const ambientLight = new THREE.AmbientLight(
     isEvening ? 0x3b4252 : 0xffffff,
-    isEvening ? 0.42 : style === 'clay' ? 0.72 : isExterior ? 0.68 : isUltra ? 0.48 : 0.62
+    isEvening ? 0.34 : style === 'clay' ? 0.72 : isExterior ? 0.46 : isUltra ? 0.28 : 0.48
   );
   root.add(ambientLight);
 
   const hemiLight = new THREE.HemisphereLight(
     isEvening ? 0x475569 : isExterior ? 0xdbeeff : 0xf0f6ff,
     isEvening ? 0x26201a : isExterior ? 0x739464 : 0xd6c7b2,
-    isEvening ? 0.35 : isExterior ? 0.75 : isUltra ? 0.72 : 0.65
+    isEvening ? 0.28 : isExterior ? 0.54 : isUltra ? 0.44 : 0.55
   );
   hemiLight.position.set(roomW / 2, roomH + 4, roomD / 2);
   root.add(hemiLight);
@@ -3202,7 +3205,7 @@ export function buildKitchenScene(
   const shadowExtent = Math.max(16, Math.max(roomW, roomD) * 0.85);
   const sunLight = new THREE.DirectionalLight(
     isEvening ? 0xffb870 : 0xfffaf0,
-    isEvening ? (isExterior ? 0.85 : 0.45) : style === 'clay' ? 1.1 : isExterior ? 1.65 : isUltra ? 1.48 : 1.35
+    isEvening ? (isExterior ? 0.8 : 0.42) : style === 'clay' ? 1.1 : isExterior ? 1.45 : isUltra ? 1.25 : 1.28
   );
   sunLight.position.set(roomW * 0.85, Math.max(roomH * 1.9, 18), -roomD * 0.45);
   sunLight.target.position.set(roomW / 2, 2, roomD / 2);

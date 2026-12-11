@@ -7,7 +7,6 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   Armchair,
   Box,
@@ -527,21 +526,23 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
 
     const initW = container.clientWidth || 800;
     const initH = Math.max(1, container.clientHeight || 600);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
     renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 0.96;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x141921);
+    scene.environmentIntensity = 0.26;
     sceneRef.current = scene;
 
-    // Studio IBL environment reflections for realistic metals, stone, glass & water
+    // Subtle studio IBL reflections for realistic metals, stone, glass & water
     let pmrem: THREE.PMREMGenerator | null = null;
     let envRT: THREE.WebGLRenderTarget | null = null;
     try {
@@ -558,33 +559,45 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     const camera = new THREE.PerspectiveCamera(48, initW / initH, 0.35, 320);
     cameraRef.current = camera;
 
-    // Post-processing composer for Ultra PBR mode (GTAO contact shadows + subtle light bloom)
+    // Post-processing composer for Ultra PBR mode (4x MSAA + HiDPI GTAO contact shadows)
     let composer: EffectComposer | null = null;
     let gtaoPass: GTAOPass | null = null;
-    let bloomPass: UnrealBloomPass | null = null;
+    let composerRT: THREE.WebGLRenderTarget | null = null;
     try {
-      composer = new EffectComposer(renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      composer.setSize(initW, initH);
+      composerRT = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.round(initW * dpr)),
+        Math.max(1, Math.round(initH * dpr)),
+        {
+          type: THREE.HalfFloatType,
+          samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+        }
+      );
+      composer = new EffectComposer(renderer, composerRT);
       composer.addPass(new RenderPass(scene, camera));
 
-      gtaoPass = new GTAOPass(scene, camera, initW, initH);
+      gtaoPass = new GTAOPass(
+        scene,
+        camera,
+        Math.max(1, Math.round(initW * dpr)),
+        Math.max(1, Math.round(initH * dpr))
+      );
       gtaoPass.output = GTAOPass.OUTPUT.Default;
-      gtaoPass.blendIntensity = 0.68;
+      gtaoPass.blendIntensity = 0.42;
       gtaoPass.updateGtaoMaterial({
-        radius: 0.45,
-        distanceExponent: 1.5,
-        thickness: 0.55,
-        scale: 1.05,
+        radius: 0.34,
+        distanceExponent: 1.7,
+        thickness: 0.45,
+        scale: 1.0,
         samples: 12,
       });
       composer.addPass(gtaoPass);
-
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.14, 0.35, 0.94);
-      composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
+      composer.setPixelRatio(dpr);
+      composer.setSize(initW, initH);
       composerRef.current = composer;
     } catch {
+      composerRT?.dispose();
+      composerRT = null;
       composer = null;
       composerRef.current = null;
     }
@@ -601,11 +614,13 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     const ro = new ResizeObserver(() => {
       const w = container.clientWidth;
       const h = Math.max(1, container.clientHeight);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(nextDpr);
       renderer.setSize(w, h);
+      composer?.setPixelRatio(nextDpr);
       composer?.setSize(w, h);
-      bloomPass?.resolution.set(w, h);
     });
     ro.observe(container);
 
@@ -904,8 +919,8 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       domEl.removeEventListener('pointercancel', onPointerUp);
       controls.dispose();
       gtaoPass?.dispose();
-      bloomPass?.dispose();
       composer?.dispose();
+      composerRT?.dispose();
       envRT?.dispose();
       pmrem?.dispose();
       composerRef.current = null;
@@ -932,6 +947,14 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
     // Update studio sky/backdrop & IBL environment for visual style, space type & mood
     const isExteriorSpace = (project.meta.spaceType ?? 'kitchen') === 'exterior';
     scene.environment = renderStyle === 'clay' ? null : envTexRef.current;
+    scene.environmentIntensity =
+      renderStyle === 'clay'
+        ? 0
+        : lightingMood === 'evening'
+          ? 0.14
+          : isExteriorSpace
+            ? 0.34
+            : 0.26;
     if (renderStyle === 'clay') {
       scene.background = new THREE.Color(lightingMood === 'evening' ? 0x1e242d : 0xdfe4ea);
     } else if (isExteriorSpace) {
