@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import {
   computeFrontSegments,
   getEffectiveOpenings,
@@ -36,7 +37,7 @@ import type {
 
 export const IN_TO_FT = 1 / 12;
 
-export type RenderStyle3D = 'realistic' | 'clay';
+export type RenderStyle3D = 'realistic' | 'ultra' | 'clay';
 export type LightingMood3D = 'daylight' | 'evening';
 export type DoorStateOverride3D = 'auto' | 'open' | 'closed';
 
@@ -586,11 +587,28 @@ function createStandardMaterial(
   }
 
   if (map) textures.push(map);
+  const bumpScale = !map
+    ? 0
+    : p.startsWith('tile_') || p === 'floor_herringbone' || p === 'floor_slate' || p === 'floor_pavers'
+      ? 0.028
+      : p.startsWith('wood_') || p === 'floor_oak_plank' || p === 'floor_walnut_plank' || p === 'floor_deck' || p === 'exterior_cedar'
+        ? 0.018
+        : 0.014;
+  const envMapIntensity =
+    spec.metalness >= 0.5
+      ? 1.35
+      : p.startsWith('stone_') || p.startsWith('tile_')
+        ? 0.78
+        : p === 'floor_lawn' || p === 'floor_gravel'
+          ? 0.28
+          : 0.52;
+
   const mat = new THREE.MeshStandardMaterial({
     color: map ? 0xffffff : spec.color,
-    map,
+    ...(map ? { map, bumpMap: map, bumpScale } : {}),
     roughness: spec.roughness,
     metalness: spec.metalness,
+    envMapIntensity,
   });
   materials.push(mat);
   return mat;
@@ -735,10 +753,20 @@ function createMaterialBank(option: DesignOption, style: RenderStyle3D): Materia
     islandCountertop: createStandardMaterial(specs.islandCountertop, textures, materials),
     cabinetInterior: track(new THREE.MeshStandardMaterial({ color: 0xdccbb2, roughness: 0.72 })),
     stainless: track(
-      new THREE.MeshStandardMaterial({ color: 0xd0d6dd, roughness: 0.28, metalness: 0.78 })
+      new THREE.MeshStandardMaterial({
+        color: 0xd4dae0,
+        roughness: 0.24,
+        metalness: 0.84,
+        envMapIntensity: 1.4,
+      })
     ),
     darkGlass: track(
-      new THREE.MeshStandardMaterial({ color: 0x161a20, roughness: 0.12, metalness: 0.4 })
+      new THREE.MeshStandardMaterial({
+        color: 0x161a20,
+        roughness: 0.1,
+        metalness: 0.45,
+        envMapIntensity: 1.25,
+      })
     ),
     clearDoorGlass,
     reededDoorGlass,
@@ -930,8 +958,9 @@ function buildWallWithOpenings(
 
       if (op.type === 'door') {
         const doorPivot = new THREE.Group();
-        doorPivot.position.set(oStart + 0.1, 0, t / 2);
-        doorPivot.rotation.y = -0.45;
+        const side = op.swingDirection.startsWith('out-') ? -1 : 1;
+        doorPivot.position.set(oStart + 0.1, 0, side * t / 2);
+        doorPivot.rotation.y = -0.45 * side;
         const leafW = Math.max(0.5, oW - 0.2);
         const leaf = makeBox(leafW, head - 0.1, 0.12, bank.wallTrim, bank.edgeLine, addEdges);
         leaf.position.set(leafW / 2, (head - 0.1) / 2, 0);
@@ -3116,38 +3145,79 @@ export function buildKitchenScene(
   }
   root.add(mepLightingGroup);
 
-  // 7. Studio & Daylight Lighting Rig
+  // 7. Studio, Outdoor Physical Sky & Daylight Lighting Rig
+  const isUltra = style === 'ultra';
+
+  if (isExterior && style !== 'clay') {
+    const sky = new Sky();
+    sky.name = 'exterior-sky-dome';
+    sky.scale.setScalar(260);
+    const skyUniforms = sky.material.uniforms;
+    skyUniforms['turbidity'].value = isEvening ? 8.5 : 3.2;
+    skyUniforms['rayleigh'].value = isEvening ? 2.6 : 1.4;
+    skyUniforms['mieCoefficient'].value = isEvening ? 0.008 : 0.004;
+    skyUniforms['mieDirectionalG'].value = 0.82;
+    const phi = THREE.MathUtils.degToRad(90 - (isEvening ? 6 : 38));
+    const theta = THREE.MathUtils.degToRad(142);
+    const sunVec = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    skyUniforms['sunPosition'].value.copy(sunVec);
+    root.add(sky);
+  }
+
+  // In Ultra PBR mode, add subtle soft daylight fill spilling through indoor window openings
+  if (isUltra && !isExterior && !isEvening) {
+    for (const op of openings) {
+      if (op.type !== 'window' && op.type !== 'cased_opening') continue;
+      const wallObj = walls.find((w) => w.id === op.wallId);
+      if (!wallObj) continue;
+      const wLen = getWallLength(wallObj) || 1;
+      const ux = (wallObj.x2 - wallObj.x1) / wLen;
+      const uy = (wallObj.y2 - wallObj.y1) / wLen;
+      const nx = -uy;
+      const ny = ux;
+      const midOff = op.offset + op.width / 2;
+      const wx = (wallObj.x1 + ux * midOff + nx * 16) * IN_TO_FT;
+      const wz = (wallObj.y1 + uy * midOff + ny * 16) * IN_TO_FT;
+      const wy = (op.sillHeight + op.height * 0.55) * IN_TO_FT;
+      const winFill = new THREE.PointLight(0xeef6ff, 3.2, 13, 1.8);
+      winFill.position.set(wx, wy, wz);
+      root.add(winFill);
+    }
+  }
+
   const ambientLight = new THREE.AmbientLight(
     isEvening ? 0x3b4252 : 0xffffff,
-    isEvening ? 0.45 : style === 'clay' ? 0.72 : isExterior ? 0.78 : 0.62
+    isEvening ? 0.42 : style === 'clay' ? 0.72 : isExterior ? 0.68 : isUltra ? 0.48 : 0.62
   );
   root.add(ambientLight);
 
   const hemiLight = new THREE.HemisphereLight(
     isEvening ? 0x475569 : isExterior ? 0xdbeeff : 0xf0f6ff,
     isEvening ? 0x26201a : isExterior ? 0x739464 : 0xd6c7b2,
-    isEvening ? 0.35 : isExterior ? 0.75 : 0.65
+    isEvening ? 0.35 : isExterior ? 0.75 : isUltra ? 0.72 : 0.65
   );
   hemiLight.position.set(roomW / 2, roomH + 4, roomD / 2);
   root.add(hemiLight);
 
   const shadowExtent = Math.max(16, Math.max(roomW, roomD) * 0.85);
   const sunLight = new THREE.DirectionalLight(
-    isEvening ? 0xffc88a : 0xfffaf0,
-    isEvening ? 0.45 : style === 'clay' ? 1.1 : isExterior ? 1.6 : 1.35
+    isEvening ? 0xffb870 : 0xfffaf0,
+    isEvening ? (isExterior ? 0.85 : 0.45) : style === 'clay' ? 1.1 : isExterior ? 1.65 : isUltra ? 1.48 : 1.35
   );
   sunLight.position.set(roomW * 0.85, Math.max(roomH * 1.9, 18), -roomD * 0.45);
   sunLight.target.position.set(roomW / 2, 2, roomD / 2);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.width = 1024;
-  sunLight.shadow.mapSize.height = 1024;
+  const shadowRes = isUltra ? 2048 : 1024;
+  sunLight.shadow.mapSize.width = shadowRes;
+  sunLight.shadow.mapSize.height = shadowRes;
   sunLight.shadow.camera.near = 1;
   sunLight.shadow.camera.far = Math.max(45, shadowExtent * 3);
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
   sunLight.shadow.camera.bottom = -shadowExtent;
-  sunLight.shadow.bias = -0.0008;
+  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.normalBias = 0.02;
   root.add(sunLight);
   root.add(sunLight.target);
 

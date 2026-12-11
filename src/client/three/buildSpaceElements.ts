@@ -613,8 +613,9 @@ export function buildExteriorElement3D(
       bank,
       new THREE.MeshStandardMaterial({
         color: tex ? 0xffffff : (customHex ?? (isClay ? 0xe5e0d5 : 0xcfc9be)),
-        map: tex,
-        roughness: 0.85,
+        ...(tex ? { map: tex, bumpMap: tex, bumpScale: 0.025 } : {}),
+        roughness: 0.82,
+        envMapIntensity: 0.55,
       })
     );
     const slab = makeBox(w, Math.max(0.08, h), d, mat, bank.edgeLine, addEdges, false);
@@ -631,8 +632,9 @@ export function buildExteriorElement3D(
       bank,
       new THREE.MeshStandardMaterial({
         color: tex ? 0xffffff : (customHex ?? (isClay ? 0xdfd8cc : 0xb37a4e)),
-        map: tex,
-        roughness: 0.72,
+        ...(tex ? { map: tex, bumpMap: tex, bumpScale: 0.02 } : {}),
+        roughness: 0.68,
+        envMapIntensity: 0.5,
       })
     );
     const slab = makeBox(w, Math.max(0.18, h), d, mat, bank.edgeLine, addEdges);
@@ -677,8 +679,9 @@ export function buildExteriorElement3D(
       bank,
       new THREE.MeshStandardMaterial({
         color: tex ? 0xffffff : (customHex ?? (isClay ? 0xebe6dc : 0xd8ccb9)),
-        map: tex,
-        roughness: 0.95,
+        ...(tex ? { map: tex, bumpMap: tex, bumpScale: 0.022 } : {}),
+        roughness: 0.94,
+        envMapIntensity: 0.35,
       })
     );
     const slabH = Math.max(0.06, h);

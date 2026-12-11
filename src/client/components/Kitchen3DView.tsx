@@ -1,12 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   Armchair,
   Box,
+  Camera,
   Compass,
   DoorClosed,
   DoorOpen,
+  Download,
   Eye,
   Footprints,
   Lightbulb,
@@ -15,6 +24,7 @@ import {
   Palette,
   Plus,
   RotateCcw,
+  Sparkles,
   Sun,
   Tag,
 } from 'lucide-react';
@@ -49,6 +59,7 @@ import {
   type WalkPosture,
 } from '../three/walkthroughCamera';
 
+import { PhotorealModal } from './PhotorealModal';
 import type { SelectionTarget } from './PlanCanvas';
 
 interface Kitchen3DViewProps {
@@ -80,8 +91,10 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   );
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
-  const [renderStyle, setRenderStyle] = useState<RenderStyle3D>('realistic');
+  const [renderStyle, setRenderStyle] = useState<RenderStyle3D>('ultra');
   const [lightingMood, setLightingMood] = useState<LightingMood3D>('daylight');
+  const [photorealCapture, setPhotorealCapture] = useState<string | null>(null);
+  const [exportingGlb, setExportingGlb] = useState(false);
   const [smartCutaway, setSmartCutaway] = useState<boolean>(true);
   const [showMepLights, setShowMepLights] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(false);
@@ -188,7 +201,62 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const composerRef = useRef<EffectComposer | null>(null);
+  const envTexRef = useRef<THREE.Texture | null>(null);
+  const renderStyleRef = useRef<RenderStyle3D>(renderStyle);
+  renderStyleRef.current = renderStyle;
   const builtRef = useRef<BuiltKitchenScene | null>(null);
+
+  const captureViewportPng = useCallback((): string => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (!renderer || !scene || !camera) return '';
+    if (renderStyleRef.current === 'ultra' && composerRef.current) {
+      composerRef.current.render();
+    } else {
+      renderer.render(scene, camera);
+    }
+    return renderer.domElement.toDataURL('image/png');
+  }, []);
+
+  const handleOpenPhotoreal = useCallback(() => {
+    const dataUrl = captureViewportPng();
+    if (dataUrl) setPhotorealCapture(dataUrl);
+  }, [captureViewportPng]);
+
+  const handleExportGlb = useCallback(() => {
+    const built = builtRef.current;
+    if (!built || exportingGlb) return;
+    setExportingGlb(true);
+    try {
+      const exporter = new GLTFExporter();
+      exporter.parse(
+        built.root,
+        (result) => {
+          setExportingGlb(false);
+          if (!(result instanceof ArrayBuffer)) return;
+          const blob = new Blob([result], { type: 'model/gltf-binary' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${project.id}-${option.id}.glb`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+        (err) => {
+          setExportingGlb(false);
+          console.error('[3D] GLB export failed:', err);
+        },
+        { binary: true }
+      );
+    } catch {
+      setExportingGlb(false);
+    }
+  }, [exportingGlb, option.id, project.id]);
 
   const walkPoseRef = useRef({
     pos: new THREE.Vector3(
@@ -445,7 +513,11 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: true,
+      });
     } catch (err) {
       setWebglError(
         err instanceof Error ? err.message : 'WebGL could not be initialized in this browser.'
@@ -453,26 +525,69 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       return;
     }
 
+    const initW = container.clientWidth || 800;
+    const initH = Math.max(1, container.clientHeight || 600);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
+    renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x141921);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(
-      48,
-      (container.clientWidth || 800) / Math.max(1, container.clientHeight || 600),
-      0.35,
-      140
-    );
+    // Studio IBL environment reflections for realistic metals, stone, glass & water
+    let pmrem: THREE.PMREMGenerator | null = null;
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    try {
+      pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      envTexRef.current = envRT.texture;
+      scene.environment = envRT.texture;
+    } catch {
+      envTexRef.current = null;
+    }
+
+    const camera = new THREE.PerspectiveCamera(48, initW / initH, 0.35, 320);
     cameraRef.current = camera;
+
+    // Post-processing composer for Ultra PBR mode (GTAO contact shadows + subtle light bloom)
+    let composer: EffectComposer | null = null;
+    let gtaoPass: GTAOPass | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    try {
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setSize(initW, initH);
+      composer.addPass(new RenderPass(scene, camera));
+
+      gtaoPass = new GTAOPass(scene, camera, initW, initH);
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = 0.68;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.45,
+        distanceExponent: 1.5,
+        thickness: 0.55,
+        scale: 1.05,
+        samples: 12,
+      });
+      composer.addPass(gtaoPass);
+
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.14, 0.35, 0.94);
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+      composerRef.current = composer;
+    } catch {
+      composer = null;
+      composerRef.current = null;
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -489,6 +604,8 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer?.setSize(w, h);
+      bloomPass?.resolution.set(w, h);
     });
     ro.observe(container);
 
@@ -725,7 +842,11 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
         }
       }
 
-      renderer.render(scene, camera);
+      if (renderStyleRef.current === 'ultra' && composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       // Project floating 3D cabinet purpose labels into crisp 2D screen coordinates
       const labelsVisible = showLabelsRef.current;
@@ -782,6 +903,14 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       domEl.removeEventListener('pointerup', onPointerUp);
       domEl.removeEventListener('pointercancel', onPointerUp);
       controls.dispose();
+      gtaoPass?.dispose();
+      bloomPass?.dispose();
+      composer?.dispose();
+      envRT?.dispose();
+      pmrem?.dispose();
+      composerRef.current = null;
+      rendererRef.current = null;
+      envTexRef.current = null;
       renderer.dispose();
     };
   }, [applyWalkCamera, updateEyeHeightIn]);
@@ -800,8 +929,9 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
       builtRef.current = null;
     }
 
-    // Update studio sky/backdrop for visual style, space type & mood
+    // Update studio sky/backdrop & IBL environment for visual style, space type & mood
     const isExteriorSpace = (project.meta.spaceType ?? 'kitchen') === 'exterior';
+    scene.environment = renderStyle === 'clay' ? null : envTexRef.current;
     if (renderStyle === 'clay') {
       scene.background = new THREE.Color(lightingMood === 'evening' ? 0x1e242d : 0xdfe4ea);
     } else if (isExteriorSpace) {
@@ -1041,6 +1171,27 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
 
         {/* Right: Visual Style, Lighting Mood & Smart Cutaway Toggles */}
         <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          {/* Photoreal AI Snapshot Studio */}
+          <button
+            onClick={handleOpenPhotoreal}
+            title="Generate a hyperrealistic architectural photograph from this camera angle"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border shadow-xl transition bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border-amber-300/70 text-slate-950"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Photoreal</span>
+          </button>
+
+          {/* Export 3D Scene (.GLB) for Blender / AR */}
+          <button
+            onClick={handleExportGlb}
+            disabled={exportingGlb}
+            title="Export this 3D scene as a .GLB file for Blender, Twinmotion, or AR"
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border shadow-xl transition bg-[#131820]/95 hover:bg-slate-800 border-slate-700/80 text-slate-300 hover:text-white"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">.GLB</span>
+          </button>
+
           {onOpenCustomAppliance && (
             <button
               onClick={onOpenCustomAppliance}
@@ -1051,10 +1202,23 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
               <span>3D Appliance</span>
             </button>
           )}
-          {/* Realistic vs Architectural Clay */}
+          {/* Ultra PBR vs Fast Materials vs Architectural Clay */}
           <div className="flex items-center bg-[#131820]/95 backdrop-blur border border-slate-700/80 rounded-lg p-0.5 shadow-xl text-[11px]">
             <button
+              onClick={() => setRenderStyle('ultra')}
+              title="Ultra PBR with GTAO ambient occlusion, IBL reflections, window daylight & subtle bloom"
+              className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition ${
+                renderStyle === 'ultra'
+                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Ultra</span>
+            </button>
+            <button
               onClick={() => setRenderStyle('realistic')}
+              title="Fast real-time PBR materials with studio reflections"
               className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition ${
                 renderStyle === 'realistic'
                   ? 'bg-slate-200 text-slate-950 font-semibold'
@@ -1062,7 +1226,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
               }`}
             >
               <Palette className="w-3 h-3" />
-              <span>Materials</span>
+              <span>Fast</span>
             </button>
             <button
               onClick={() => setRenderStyle('clay')}
@@ -1073,7 +1237,7 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
               }`}
             >
               <Box className="w-3 h-3" />
-              <span>Clay / CAD</span>
+              <span>Clay</span>
             </button>
           </div>
 
@@ -1370,6 +1534,17 @@ export const Kitchen3DView: React.FC<Kitchen3DViewProps> = ({
           </div>
         )}
       </div>
+      {/* Photoreal AI Snapshot Studio Modal */}
+      {photorealCapture && (
+        <PhotorealModal
+          project={project}
+          option={option}
+          lightingMood={lightingMood}
+          initialCaptureDataUrl={photorealCapture}
+          onRecapture={captureViewportPng}
+          onClose={() => setPhotorealCapture(null)}
+        />
+      )}
     </div>
   );
 };

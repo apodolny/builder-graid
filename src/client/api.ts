@@ -168,6 +168,77 @@ export async function apiUploadModelAsset(file: File): Promise<UploadedModelAsse
   return uploaded;
 }
 
+export interface SavedPhotorealRender {
+  id: string;
+  projectId: string;
+  optionId: string;
+  createdAt: string;
+  stylePreset: 'architectural' | 'editorial' | 'golden_hour' | 'morning_light';
+  lightingMood: 'daylight' | 'evening';
+  model: string;
+  prompt: string;
+  sourceUrl: string;
+  renderUrl: string;
+}
+
+export async function apiGetPhotorealStatus(): Promise<{
+  configured: boolean;
+  provider: string;
+  defaultModel: string;
+}> {
+  const res = await fetch('/api/render/status');
+  if (!res.ok) return { configured: false, provider: 'gemini', defaultModel: 'gemini-2.5-flash-image' };
+  return res.json();
+}
+
+export async function apiListPhotorealRenders(
+  projectId: string,
+  optionId: string
+): Promise<SavedPhotorealRender[]> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/renders?optionId=${encodeURIComponent(optionId)}`
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.renders ?? [];
+}
+
+export async function apiGeneratePhotorealRender(
+  projectId: string,
+  payload: {
+    optionId: string;
+    imageBase64: string;
+    stylePreset: 'architectural' | 'editorial' | 'golden_hour' | 'morning_light';
+    lightingMood: 'daylight' | 'evening';
+    customNotes?: string;
+    promptOverride?: string;
+    apiKey?: string;
+    model?: string;
+  }
+): Promise<SavedPhotorealRender> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/render/photoreal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Photoreal render failed (${res.status})`);
+  }
+  return data.render as SavedPhotorealRender;
+}
+
+export async function apiDeletePhotorealRender(
+  projectId: string,
+  optionId: string,
+  renderId: string
+): Promise<void> {
+  await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/renders/${encodeURIComponent(renderId)}?optionId=${encodeURIComponent(optionId)}`,
+    { method: 'DELETE' }
+  );
+}
+
 export function useBuilderGraidWs(handlers: {
   onProjectUpdated: (project: Project, source: string, toast?: string) => void;
   onProjectDeleted: (projectId: string) => void;

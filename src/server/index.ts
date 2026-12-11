@@ -24,7 +24,19 @@ import {
   makeId,
   type LayoutStyle,
 } from '../shared/templates.js';
+import {
+  buildPhotorealPrompt,
+  type PhotorealStylePreset,
+} from '../shared/photorealPrompt.js';
 import { createBuilderGraidMcpServer } from './mcpTools.js';
+import {
+  DEFAULT_GEMINI_IMAGE_MODEL,
+  deleteSavedRender,
+  generateAndSavePhotorealRender,
+  getServerGeminiApiKey,
+  listSavedRenders,
+  resolveRenderFilePath,
+} from './photoreal.js';
 import { buildStandaloneShareHtml, publishProjectToGist } from './shareExport.js';
 import { ProjectStore, type ProjectUpdatedEvent } from './store.js';
 
@@ -143,6 +155,89 @@ export function createAppServer(options?: {
     if (lower.endsWith('.glb')) res.type('model/gltf-binary');
     else if (lower.endsWith('.gltf')) res.type('model/gltf+json');
     else res.type('text/plain');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(target);
+  });
+
+  // AI Photoreal Render Studio & Gallery Endpoints
+  app.get('/api/render/status', (_req, res) => {
+    res.json({
+      configured: Boolean(getServerGeminiApiKey()),
+      provider: 'gemini',
+      defaultModel: DEFAULT_GEMINI_IMAGE_MODEL,
+    });
+  });
+
+  app.get('/api/projects/:id/renders', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const optionId = String(req.query.optionId || project.activeOptionId);
+    res.json({ renders: listSavedRenders(store.dataDir, project.id, optionId) });
+  });
+
+  app.post('/api/projects/:id/render/photoreal', async (req, res) => {
+    try {
+      const project = store.getProject(req.params.id);
+      if (!project) return res.status(404).json({ error: 'Project not found' });
+      const {
+        optionId = project.activeOptionId,
+        imageBase64,
+        stylePreset = 'architectural',
+        lightingMood = 'daylight',
+        customNotes = '',
+        promptOverride,
+        apiKey,
+        model,
+      } = req.body ?? {};
+      if (typeof imageBase64 !== 'string' || !imageBase64) {
+        return res.status(400).json({ error: 'Expected imageBase64 viewport capture' });
+      }
+      const option =
+        project.options.find((o) => o.id === optionId) ?? project.options[0];
+      const prompt =
+        typeof promptOverride === 'string' && promptOverride.trim()
+          ? promptOverride.trim()
+          : buildPhotorealPrompt({
+              project,
+              option,
+              stylePreset: stylePreset as PhotorealStylePreset,
+              lightingMood: lightingMood === 'evening' ? 'evening' : 'daylight',
+              customNotes: typeof customNotes === 'string' ? customNotes : '',
+            });
+
+      const saved = await generateAndSavePhotorealRender({
+        dataDir: store.dataDir,
+        projectId: project.id,
+        optionId: option.id,
+        imageBase64,
+        prompt,
+        stylePreset: stylePreset as PhotorealStylePreset,
+        lightingMood: lightingMood === 'evening' ? 'evening' : 'daylight',
+        apiKey: typeof apiKey === 'string' ? apiKey : undefined,
+        model: typeof model === 'string' ? model : undefined,
+      });
+      res.status(201).json({ render: saved });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/projects/:id/renders/:renderId', (req, res) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const optionId = String(req.query.optionId || project.activeOptionId);
+    const deleted = deleteSavedRender(store.dataDir, project.id, optionId, req.params.renderId);
+    res.json({ deleted });
+  });
+
+  app.get('/api/renders/:projectId/:optionId/:filename', (req, res) => {
+    const target = resolveRenderFilePath(
+      store.dataDir,
+      req.params.projectId,
+      req.params.optionId,
+      req.params.filename
+    );
+    if (!target) return res.status(404).json({ error: 'Render file not found' });
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.sendFile(target);
   });

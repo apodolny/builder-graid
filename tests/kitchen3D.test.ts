@@ -15,6 +15,7 @@ import {
   DEFAULT_STANDING_EYE_IN,
   deriveSeatedEyeHeights,
 } from '../src/client/three/walkthroughCamera';
+import { buildPhotorealPrompt } from '../src/shared/photorealPrompt';
 import { KitchenElementSchema } from '../src/shared/schema';
 import {
   buildDiningSetElements,
@@ -704,5 +705,57 @@ describe('Custom 3D appliances & external mesh fitting', () => {
     } finally {
       scene.dispose();
     }
+  });
+
+  it('builds Ultra PBR scenes with 2048px shadows, outdoor Sky dome, and tailored photoreal prompts for all space types', () => {
+    const yardRoom = createDefaultRoomShell('exterior', 360, 288, 108);
+    const yardOpt = generateSpaceOption(yardRoom, 'backyard_patio_lounge');
+    const yardProject = {
+      ...createStarterProject(),
+      id: 'ultra-yard',
+      meta: { ...createStarterProject().meta, name: 'Ultra Yard', spaceType: 'exterior' as const },
+      room: yardRoom,
+      activeOptionId: yardOpt.id,
+      options: [yardOpt],
+    };
+
+    const ultraYard = buildKitchenScene(yardProject, yardOpt, 'ultra', 'daylight');
+    try {
+      expect(ultraYard.sunLight.shadow.mapSize.width).toBe(2048);
+      expect(ultraYard.root.getObjectByName('exterior-sky-dome')).toBeTruthy();
+    } finally {
+      ultraYard.dispose();
+    }
+
+    const yardPrompt = buildPhotorealPrompt({
+      project: yardProject,
+      option: yardOpt,
+      stylePreset: 'golden_hour',
+      lightingMood: 'evening',
+      customNotes: 'California olive trees',
+    });
+    expect(yardPrompt).toContain('backyard patio');
+    expect(yardPrompt).toContain('louvered pergola');
+    expect(yardPrompt).toContain('concrete fire pit');
+    expect(yardPrompt).toContain('California olive trees');
+
+    const closetRoom = createDefaultRoomShell('closet', 120, 108, 96);
+    const closetOpt = generateSpaceOption(closetRoom, 'walk_in_island_closet');
+    const closetProject = {
+      ...createStarterProject(),
+      id: 'ultra-closet',
+      meta: { ...createStarterProject().meta, name: 'Ultra Closet', spaceType: 'closet' as const },
+      room: closetRoom,
+      activeOptionId: closetOpt.id,
+      options: [closetOpt],
+    };
+    const closetPrompt = buildPhotorealPrompt({
+      project: closetProject,
+      option: closetOpt,
+      stylePreset: 'architectural',
+      lightingMood: 'daylight',
+    });
+    expect(closetPrompt).toContain('walk-in closet');
+    expect(closetPrompt).toContain('jewelry valet island');
   });
 });

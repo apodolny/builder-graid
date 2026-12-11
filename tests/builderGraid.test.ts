@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { analyzeOption } from '../src/shared/analysis.js';
 import { compareOptions } from '../src/shared/diff.js';
 import {
+  getOpeningWorldSegment,
   computeFrontSegments,
   isCountertopOnlyElement,
   isFloatingShelfElement,
@@ -806,6 +807,16 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       expect(fetchedAsset.ok).toBe(true);
       expect(await fetchedAsset.text()).toBe(sampleObj);
 
+      // Test Photoreal Studio status & gallery listing endpoints
+      const renderStatus = await fetch(`${baseUrl}/api/render/status`).then((r) => r.json());
+      expect(renderStatus.provider).toBe('gemini');
+      expect(typeof renderStatus.configured).toBe('boolean');
+
+      const rendersList = await fetch(
+        `${baseUrl}/api/projects/maple-st-kitchen/renders`
+      ).then((r) => r.json());
+      expect(Array.isArray(rendersList.renders)).toBe(true);
+
       // Test REST create, PATCH rename, and DELETE project
       const createdProj = await fetch(`${baseUrl}/api/projects`, {
         method: 'POST',
@@ -830,4 +841,15 @@ describe('ProjectStore & MCP Tool Registry End-to-End', () => {
       await srv.close();
     }
   });
+});
+
+it('swings an east-wall bathroom door outside while keeping its north hinge', () => {
+  const project = createStarterProject();
+  const wall = { ...project.room.walls.find(w => w.id === 'wall-east')!, x1: 94, x2: 94, y2: 102 };
+  const door = { ...project.room.openings[0], type: 'door' as const, wallId: wall.id, offset: 34, width: 32 };
+  for (const swingDirection of ['out-left', 'in-left'] as const) {
+    const seg = getOpeningWorldSegment(wall, { ...door, swingDirection });
+    expect([seg.x1, seg.y1]).toEqual([94, 34]);
+    expect(seg.x1 + seg.nx * door.width).toBe(swingDirection === 'out-left' ? 126 : 62);
+  }
 });
