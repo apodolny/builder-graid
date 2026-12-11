@@ -1,0 +1,22 @@
+src/client/components/ElevationCanvas.tsx
+  h_055fcae68c5c72 103-104,456,458-650,661-663,665-671,673-928,930-935,937-941,944,946,950
+src/client/components/InspectorPanel.tsx
+  h_055fcae68c5c72 396
+src/client/three/buildSpaceElements.ts
+  h_055fcae68c5c72 506-507,524,556-557,559,561
+src/shared/geometry.ts
+  h_055fcae68c5c72 177-180,562,564-581,583-585
+src/shared/svgExport.ts
+  h_055fcae68c5c72 423-473
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0b56a748cce117b56192b1698686210ea105fcf3",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
