@@ -420,7 +420,57 @@ export function renderElevationsSheetSvg(project: Project, option: DesignOption)
                   : '#f1f5f9';
 
           let frontDetails = '';
-          if (!pe.isReturnProfile && pe.faceConfig.style === 'cabinets') {
+          if (!pe.isReturnProfile && pe.element.category === 'closet') {
+            const cToePx = pe.bottom === 0 && pe.h >= 18 ? 3.5 * scale : 0;
+            const cBoxH = Math.max(8, rh - cToePx);
+            const pad = Math.max(1.5, 0.85 * scale);
+            const ix = rx + pad;
+            const iw = Math.max(4, rw - pad * 2);
+            const topY = ry + pad;
+            const botY = ry + cBoxH - pad;
+            const parts: string[] = [
+              `<rect x="${ix}" y="${topY}" width="${iw}" height="${Math.max(4, botY - topY)}" fill="#fdf9f1" stroke="#b89b74" stroke-width="0.6" />`,
+            ];
+            if (pe.element.type === 'closet_double_hang' || pe.element.type === 'closet_single_hang') {
+              const fracs = pe.element.type === 'closet_double_hang' ? [0.86, 0.44] : [0.84];
+              for (const f of fracs) {
+                const rodY = ry + cBoxH * (1 - f);
+                const shY = Math.max(topY + 2, rodY - 2.2 * scale);
+                parts.push(
+                  `<line x1="${ix}" y1="${shY}" x2="${ix + iw}" y2="${shY}" stroke="#785a38" stroke-width="1" />`,
+                  `<line x1="${ix + 1}" y1="${rodY}" x2="${ix + iw - 1}" y2="${rodY}" stroke="#475569" stroke-width="1.5" />`
+                );
+              }
+            } else if (pe.element.type === 'closet_drawer_tower') {
+              const dZoneH = Math.min(cBoxH * 0.46, 36 * scale);
+              const deckY = botY - dZoneH;
+              const dCount = Math.max(2, Math.min(6, pe.element.drawers || 4));
+              const spans = computeFrontSegments(dZoneH, dCount, pe.element.drawerHeights);
+              const shCount = pe.element.interiorConfig?.shelves ?? 3;
+              const upH = deckY - topY;
+              for (let s = 1; s <= shCount; s++) {
+                const sy = topY + (upH * s) / (shCount + 1);
+                parts.push(`<line x1="${ix}" y1="${sy}" x2="${ix + iw}" y2="${sy}" stroke="#785a38" stroke-width="0.9" />`);
+              }
+              parts.push(`<line x1="${ix}" y1="${deckY}" x2="${ix + iw}" y2="${deckY}" stroke="#57422d" stroke-width="1.4" />`);
+              let curY = deckY;
+              for (const dh of spans) {
+                parts.push(
+                  `<rect x="${ix + 1}" y="${curY + 1}" width="${Math.max(2, iw - 2)}" height="${Math.max(2, dh - 2)}" fill="#ffffff" stroke="#57422d" stroke-width="0.7" />`,
+                  `<line x1="${ix + iw / 2 - 4}" y1="${curY + dh / 2}" x2="${ix + iw / 2 + 4}" y2="${curY + dh / 2}" stroke="#334155" stroke-width="1.1" />`
+                );
+                curY += dh;
+              }
+            } else if (pe.element.type === 'closet_shelves' || pe.element.type === 'closet_shoe_tower') {
+              const sCount = pe.element.interiorConfig?.shelves ?? (pe.element.type === 'closet_shoe_tower' ? 7 : 6);
+              const upH = botY - topY;
+              for (let s = 1; s <= sCount; s++) {
+                const sy = topY + (upH * s) / (sCount + 1);
+                parts.push(`<line x1="${ix}" y1="${sy}" x2="${ix + iw}" y2="${sy}" stroke="#785a38" stroke-width="0.9" />`);
+              }
+            }
+            frontDetails = parts.join('\n');
+          } else if (!pe.isReturnProfile && pe.faceConfig.style === 'cabinets') {
             const toePx = pe.bottom === 0 ? 4 * scale : 0;
             const ctPx = pe.element.countertop ? 1.5 * scale : 0;
             const apronPx = pe.element.type === 'cooktop' ? 4 * scale : 0;

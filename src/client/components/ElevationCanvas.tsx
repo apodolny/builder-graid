@@ -100,8 +100,8 @@ const SingleElevationSvg: React.FC<{
         strokeWidth={1.1}
       />
 
-      {/* Subtle Backsplash Band (36" -> 54" AFF, perimeter walls only) */}
-      {data.target.kind === 'wall' && (
+      {/* Subtle Backsplash Band (36" -> 54" AFF, kitchen perimeter walls only) */}
+      {data.target.kind === 'wall' && (project.meta.spaceType ?? 'kitchen') === 'kitchen' && (
         <rect
           x={padLeft}
           y={toSvgY(54)}
@@ -453,8 +453,201 @@ const SingleElevationSvg: React.FC<{
           );
         }
 
-        // Closet & Dressing Room Elevation Silhouettes
+        // Closet & Dressing Room Architectural Elevation Graphics (matches 3D proportions!)
         if (el.category === 'closet' || el.type === 'closet_bench') {
+          const strokeCol = isSelected ? '#d97706' : '#57422d';
+          const sw = isSelected ? 1.25 : 0.75;
+
+          // Full-length Mirror
+          if (el.type === 'full_mirror') {
+            return (
+              <g
+                key={el.id}
+                onClick={(e) => {
+                  if (pinMode) return;
+                  e.stopPropagation();
+                  onSelect({ kind: 'element', id: el.id });
+                }}
+                className="cursor-pointer"
+              >
+                <rect x={rx} y={ry} width={rw} height={rh} fill="#334155" stroke={strokeCol} strokeWidth={sw} />
+                <rect
+                  x={rx + 1}
+                  y={ry + 1}
+                  width={Math.max(2, rw - 2)}
+                  height={Math.max(4, rh - 2)}
+                  fill="#e0f2fe"
+                  stroke="#0284c7"
+                  strokeWidth={0.45}
+                />
+                <line
+                  x1={rx + rw * 0.25}
+                  y1={ry + rh * 0.24}
+                  x2={rx + rw * 0.6}
+                  y2={ry + rh * 0.14}
+                  stroke="#38bdf8"
+                  strokeWidth={0.5}
+                />
+                <line
+                  x1={rx + rw * 0.35}
+                  y1={ry + rh * 0.3}
+                  x2={rx + rw * 0.68}
+                  y2={ry + rh * 0.21}
+                  stroke="#38bdf8"
+                  strokeWidth={0.4}
+                />
+                <text
+                  x={rx + rw / 2}
+                  y={ry + rh - 2.5}
+                  textAnchor="middle"
+                  fontSize={3}
+                  fontFamily="ui-monospace, monospace"
+                  fontWeight={700}
+                  fill="#0369a1"
+                >
+                  {el.code}
+                </text>
+              </g>
+            );
+          }
+
+          // Upholstered Dressing Bench / Ottoman
+          if (el.type === 'closet_bench') {
+            const cushH = Math.min(5.5, rh * 0.38);
+            const legH = Math.max(4, rh - cushH);
+            return (
+              <g
+                key={el.id}
+                onClick={(e) => {
+                  if (pinMode) return;
+                  e.stopPropagation();
+                  onSelect({ kind: 'element', id: el.id });
+                }}
+                className="cursor-pointer"
+              >
+                <rect x={rx + 2} y={ry + cushH} width={1.4} height={legH} fill="#64748b" />
+                <rect x={rx + rw - 3.4} y={ry + cushH} width={1.4} height={legH} fill="#64748b" />
+                <rect
+                  x={rx}
+                  y={ry}
+                  width={rw}
+                  height={cushH}
+                  rx={1}
+                  fill="#f5efe6"
+                  stroke={strokeCol}
+                  strokeWidth={sw}
+                />
+                <text
+                  x={rx + rw / 2}
+                  y={ry + cushH / 2 + 1.1}
+                  textAnchor="middle"
+                  fontSize={2.9}
+                  fontFamily="ui-monospace, monospace"
+                  fontWeight={700}
+                  fill="#57534e"
+                >
+                  {el.code}
+                </text>
+              </g>
+            );
+          }
+
+          // Dressing Vanity Desk + Tabletop Mirror
+          if (el.type === 'vanity_desk') {
+            const topH = 1.4;
+            const apronH = 5.2;
+            const legH = Math.max(6, rh - topH);
+            return (
+              <g
+                key={el.id}
+                onClick={(e) => {
+                  if (pinMode) return;
+                  e.stopPropagation();
+                  onSelect({ kind: 'element', id: el.id });
+                }}
+                className="cursor-pointer"
+              >
+                {/* Mirror above tabletop */}
+                <rect
+                  x={rx + rw * 0.2}
+                  y={ry - 24}
+                  width={rw * 0.6}
+                  height={22}
+                  fill="#e0f2fe"
+                  stroke="#475569"
+                  strokeWidth={0.65}
+                />
+                {/* Legs */}
+                <rect x={rx + 1.5} y={ry + topH} width={1.4} height={legH} fill="#e7d7bf" stroke="#785a38" strokeWidth={0.45} />
+                <rect x={rx + rw - 2.9} y={ry + topH} width={1.4} height={legH} fill="#e7d7bf" stroke="#785a38" strokeWidth={0.45} />
+                {/* Tabletop */}
+                <rect x={rx} y={ry} width={rw} height={topH} fill="#e2e8f0" stroke={strokeCol} strokeWidth={sw} />
+                {/* Apron + 2 drawers */}
+                <rect x={rx + 1.5} y={ry + topH} width={Math.max(4, rw - 3)} height={apronH} fill="#fef3c7" stroke={strokeCol} strokeWidth={0.6} />
+                {[0, 1].map((di) => {
+                  const dw = (rw - 5) / 2;
+                  const dx = rx + 2 + di * (dw + 1);
+                  return (
+                    <g key={di}>
+                      <rect x={dx} y={ry + topH + 0.7} width={Math.max(2, dw)} height={apronH - 1.4} fill="#ffffff" stroke="#785a38" strokeWidth={0.45} />
+                      <line x1={dx + dw / 2 - 1.5} y1={ry + topH + apronH / 2} x2={dx + dw / 2 + 1.5} y2={ry + topH + apronH / 2} stroke="#334155" strokeWidth={0.75} />
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          }
+
+          // Glass-Top Valet Closet Island
+          if (el.type === 'closet_island') {
+            const cToeH = pe.bottom === 0 ? 3.5 : 0;
+            const trayH = 3.5;
+            const drawerZoneH = Math.max(8, rh - cToeH - trayH - 1);
+            const drawerCount = Math.max(2, Math.min(4, el.drawers || 3));
+            const spans = computeFrontSegments(drawerZoneH, drawerCount, el.drawerHeights);
+            let curY = ry + trayH + 0.8;
+            return (
+              <g
+                key={el.id}
+                onClick={(e) => {
+                  if (pinMode) return;
+                  e.stopPropagation();
+                  onSelect({ kind: 'element', id: el.id });
+                }}
+                className="cursor-pointer"
+              >
+                <rect x={rx} y={ry} width={rw} height={rh} fill="#f5ebe0" stroke={strokeCol} strokeWidth={sw} />
+                {/* Glass jewelry tray top */}
+                <rect x={rx + 0.5} y={ry + 0.5} width={Math.max(4, rw - 1)} height={trayH} fill="#e0f2fe" fillOpacity={0.75} stroke="#0284c7" strokeWidth={0.5} />
+                {spans.map((dh, di) => {
+                  const dy = curY;
+                  curY += dh;
+                  return (
+                    <g key={di}>
+                      <rect x={rx + 1.2} y={dy + 0.5} width={Math.max(4, rw - 2.4)} height={Math.max(2, dh - 1)} fill="#ffffff" stroke="#785a38" strokeWidth={0.5} />
+                      <line x1={rx + rw / 2 - 2.5} y1={dy + dh / 2} x2={rx + rw / 2 + 2.5} y2={dy + dh / 2} stroke="#334155" strokeWidth={0.8} />
+                    </g>
+                  );
+                })}
+                {cToeH > 0 && (
+                  <rect x={rx + 0.5} y={ry + rh - cToeH} width={Math.max(2, rw - 1)} height={cToeH} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.4} />
+                )}
+                <text x={rx + rw / 2} y={ry + trayH - 0.8} textAnchor="middle" fontSize={2.8} fontFamily="ui-monospace, monospace" fontWeight={700} fill="#0369a1">
+                  {el.code}
+                </text>
+              </g>
+            );
+          }
+
+          // Built-in Wardrobe Towers: Double-Hang, Single-Hang, Drawer+Shelf Tower, Shoe Tower, Open Shelves, Hamper
+          const panelT = 0.85;
+          const cToeH = pe.bottom === 0 && rh >= 18 ? 3.5 : 0;
+          const boxH = Math.max(10, rh - cToeH);
+          const innerX = rx + panelT;
+          const innerW = Math.max(4, rw - panelT * 2);
+          const boxTopY = ry + panelT;
+          const boxBotY = ry + boxH - panelT;
+
           return (
             <g
               key={el.id}
@@ -465,57 +658,296 @@ const SingleElevationSvg: React.FC<{
               }}
               className="cursor-pointer"
             >
+              {/* Outer millwork carcass */}
+              <rect x={rx} y={ry} width={rw} height={rh} fill="#ead9c0" stroke={strokeCol} strokeWidth={sw} />
+              {/* Warm open interior bay */}
               <rect
-                x={rx}
-                y={ry}
-                width={rw}
-                height={rh}
-                fill={el.type === 'full_mirror' ? '#e0f2fe' : '#fef3c7'}
-                stroke={isSelected ? '#d97706' : '#785a38'}
-                strokeWidth={isSelected ? 1.25 : 0.75}
+                x={innerX}
+                y={boxTopY}
+                width={innerW}
+                height={Math.max(4, boxBotY - boxTopY)}
+                fill="#fdf9f1"
+                stroke="#b89b74"
+                strokeWidth={0.4}
               />
-              {(el.type === 'closet_double_hang' || el.type === 'closet_single_hang') && (
-                <>
-                  <line
-                    x1={rx + 1.5}
-                    y1={ry + rh * 0.16}
-                    x2={rx + rw - 1.5}
-                    y2={ry + rh * 0.16}
-                    stroke="#92400e"
-                    strokeWidth={0.9}
-                  />
-                  {el.type === 'closet_double_hang' && (
-                    <line
-                      x1={rx + 1.5}
-                      y1={ry + rh * 0.56}
-                      x2={rx + rw - 1.5}
-                      y2={ry + rh * 0.56}
-                      stroke="#92400e"
-                      strokeWidth={0.9}
-                    />
-                  )}
-                </>
+              {/* Recessed toe-kick */}
+              {cToeH > 0 && (
+                <rect
+                  x={rx + 0.4}
+                  y={ry + rh - cToeH}
+                  width={Math.max(2, rw - 0.8)}
+                  height={cToeH}
+                  fill="#cbb89d"
+                  stroke="#785a38"
+                  strokeWidth={0.45}
+                />
               )}
-              {(el.type === 'closet_shelves' || el.type === 'closet_shoe_tower') &&
-                Array.from({ length: 5 }).map((_, si) => (
-                  <line
-                    key={si}
-                    x1={rx + 1.2}
-                    y1={ry + ((si + 1) / 6) * rh}
-                    x2={rx + rw - 1.2}
-                    y2={ry + ((si + 1) / 6) * rh}
-                    stroke="#a16207"
-                    strokeWidth={0.55}
-                  />
-                ))}
+
+              {/* Optional interior LED top strip */}
+              {el.interiorLight && (
+                <line
+                  x1={innerX + 1.2}
+                  y1={boxTopY + 0.7}
+                  x2={innerX + innerW - 1.2}
+                  y2={boxTopY + 0.7}
+                  stroke="#f59e0b"
+                  strokeWidth={0.7}
+                />
+              )}
+
+              {/* Double-Hang & Single-Hang: Top Shelf + Metallic Hanging Rod + End Flanges */}
+              {(el.type === 'closet_double_hang' || el.type === 'closet_single_hang') && (() => {
+                const rodFracs = el.type === 'closet_double_hang' ? [0.86, 0.44] : [0.84];
+                return rodFracs.map((frac, ri) => {
+                  const rodY = ry + boxH * (1 - frac);
+                  const shelfY = Math.max(boxTopY + 1, rodY - 2.2);
+                  return (
+                    <g key={ri} pointerEvents="none">
+                      {/* Shelf directly above rod */}
+                      <rect
+                        x={innerX}
+                        y={shelfY - 0.45}
+                        width={innerW}
+                        height={0.9}
+                        fill="#e2cca9"
+                        stroke="#785a38"
+                        strokeWidth={0.45}
+                      />
+                      {/* Hanging rod + end brackets */}
+                      <line
+                        x1={innerX + 0.8}
+                        y1={rodY}
+                        x2={innerX + innerW - 0.8}
+                        y2={rodY}
+                        stroke="#475569"
+                        strokeWidth={1.15}
+                      />
+                      <circle cx={innerX + 0.9} cy={rodY} r={0.85} fill="#475569" />
+                      <circle cx={innerX + innerW - 0.9} cy={rodY} r={0.85} fill="#475569" />
+                      {/* Subtle architectural garment hang-zone dashed lines */}
+                      <line
+                        x1={innerX + innerW * 0.25}
+                        y1={rodY + 1.5}
+                        x2={innerX + innerW * 0.25}
+                        y2={Math.min(boxBotY - 2, rodY + (el.type === 'closet_double_hang' ? 28 : 48))}
+                        stroke="#cbd5e1"
+                        strokeWidth={0.35}
+                        strokeDasharray="1.8 1.8"
+                      />
+                      <line
+                        x1={innerX + innerW * 0.75}
+                        y1={rodY + 1.5}
+                        x2={innerX + innerW * 0.75}
+                        y2={Math.min(boxBotY - 2, rodY + (el.type === 'closet_double_hang' ? 28 : 48))}
+                        stroke="#cbd5e1"
+                        strokeWidth={0.35}
+                        strokeDasharray="1.8 1.8"
+                      />
+                    </g>
+                  );
+                });
+              })()}
+
+              {/* Drawer & Open-Shelf Tower (matches 3D: lower drawer bank + counter deck + upper open shelves!) */}
+              {el.type === 'closet_drawer_tower' && (() => {
+                const drawerZoneH = Math.min(boxH * 0.46, 36);
+                const drawerCount = Math.max(2, Math.min(6, el.drawers || 4));
+                const deckY = boxBotY - drawerZoneH;
+                const spans = computeFrontSegments(drawerZoneH, drawerCount, el.drawerHeights);
+                let curY = deckY;
+                const shelfCount = el.interiorConfig?.shelves ?? 3;
+                const upperH = deckY - boxTopY;
+
+                return (
+                  <g pointerEvents="none">
+                    {/* Upper open shelves */}
+                    {Array.from({ length: shelfCount }).map((_, si) => {
+                      const sy = boxTopY + (upperH * (si + 1)) / (shelfCount + 1);
+                      return (
+                        <rect
+                          key={`sh-${si}`}
+                          x={innerX}
+                          y={sy - 0.45}
+                          width={innerW}
+                          height={0.9}
+                          fill="#e2cca9"
+                          stroke="#785a38"
+                          strokeWidth={0.45}
+                        />
+                      );
+                    })}
+                    {/* Thick counter/deck shelf separating drawers & open shelves */}
+                    <rect
+                      x={innerX}
+                      y={deckY - 0.9}
+                      width={innerW}
+                      height={1.1}
+                      fill="#d6ba90"
+                      stroke="#57422d"
+                      strokeWidth={0.55}
+                    />
+                    {/* Lower drawer stack with shaker inset & horizontal pulls */}
+                    {spans.map((dh, di) => {
+                      const dy = curY;
+                      curY += dh;
+                      return (
+                        <g key={`drw-${di}`}>
+                          <rect
+                            x={innerX + 0.5}
+                            y={dy + 0.45}
+                            width={Math.max(2, innerW - 1)}
+                            height={Math.max(2, dh - 0.9)}
+                            fill="#ffffff"
+                            stroke="#57422d"
+                            strokeWidth={0.5}
+                          />
+                          {dh >= 5.5 && innerW >= 8 && (
+                            <rect
+                              x={innerX + 1.5}
+                              y={dy + 1.35}
+                              width={Math.max(2, innerW - 3)}
+                              height={Math.max(1.5, dh - 2.7)}
+                              fill="none"
+                              stroke="#cbd5e1"
+                              strokeWidth={0.35}
+                            />
+                          )}
+                          <line
+                            x1={innerX + innerW / 2 - Math.min(3, innerW * 0.16)}
+                            y1={dy + dh / 2}
+                            x2={innerX + innerW / 2 + Math.min(3, innerW * 0.16)}
+                            y2={dy + dh / 2}
+                            stroke="#334155"
+                            strokeWidth={0.85}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
+
+              {/* Open Sweater & Handbag Shelf Tower */}
+              {el.type === 'closet_shelves' && (() => {
+                const shelfCount = el.interiorConfig?.shelves ?? 6;
+                const availH = boxBotY - boxTopY;
+                return (
+                  <g pointerEvents="none">
+                    {Array.from({ length: shelfCount }).map((_, si) => {
+                      const sy = boxTopY + (availH * (si + 1)) / (shelfCount + 1);
+                      return (
+                        <rect
+                          key={si}
+                          x={innerX}
+                          y={sy - 0.45}
+                          width={innerW}
+                          height={0.9}
+                          fill="#e2cca9"
+                          stroke="#785a38"
+                          strokeWidth={0.45}
+                        />
+                      );
+                    })}
+                  </g>
+                );
+              })()}
+
+              {/* Angled Shoe Display Tower (7 tilted shelves with front heel-stop bar) */}
+              {el.type === 'closet_shoe_tower' && (() => {
+                const count = el.interiorConfig?.shelves ?? 7;
+                const startY = boxTopY + 5;
+                const spanY = Math.max(8, boxBotY - startY - 4);
+                return (
+                  <g pointerEvents="none">
+                    {Array.from({ length: count }).map((_, si) => {
+                      const sy = startY + (spanY * si) / Math.max(1, count - 1);
+                      return (
+                        <g key={si}>
+                          <rect
+                            x={innerX}
+                            y={sy - 1.1}
+                            width={innerW}
+                            height={1.4}
+                            fill="#e7d7bf"
+                            stroke="#8c6d46"
+                            strokeWidth={0.35}
+                          />
+                          <line
+                            x1={innerX}
+                            y1={sy + 0.3}
+                            x2={innerX + innerW}
+                            y2={sy + 0.3}
+                            stroke="#475569"
+                            strokeWidth={0.7}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
+
+              {/* Tilt-Out Laundry Hamper Tower */}
+              {el.type === 'closet_hamper' && (() => {
+                const hamperH = Math.min(boxH * 0.38, 28);
+                const deckY = boxBotY - hamperH;
+                const upperH = deckY - boxTopY;
+                return (
+                  <g pointerEvents="none">
+                    {Array.from({ length: 4 }).map((_, si) => {
+                      const sy = boxTopY + (upperH * (si + 1)) / 5;
+                      return (
+                        <rect
+                          key={si}
+                          x={innerX}
+                          y={sy - 0.45}
+                          width={innerW}
+                          height={0.9}
+                          fill="#e2cca9"
+                          stroke="#785a38"
+                          strokeWidth={0.45}
+                        />
+                      );
+                    })}
+                    <rect
+                      x={innerX + 0.5}
+                      y={deckY + 0.5}
+                      width={Math.max(2, innerW - 1)}
+                      height={Math.max(4, hamperH - 1)}
+                      fill="#ffffff"
+                      stroke="#57422d"
+                      strokeWidth={0.55}
+                    />
+                    {/* Tilt-out hinge dashed V + top pull */}
+                    <polyline
+                      points={`${innerX + 1},${boxBotY - 0.5} ${innerX + innerW / 2},${deckY + 1} ${innerX + innerW - 1},${boxBotY - 0.5}`}
+                      fill="none"
+                      stroke="#94a3b8"
+                      strokeWidth={0.35}
+                      strokeDasharray="1.5 1.5"
+                    />
+                    <line
+                      x1={innerX + innerW / 2 - 2.5}
+                      y1={deckY + 2.6}
+                      x2={innerX + innerW / 2 + 2.5}
+                      y2={deckY + 2.6}
+                      stroke="#334155"
+                      strokeWidth={0.85}
+                    />
+                  </g>
+                );
+              })()}
+
+              {/* Crisp Unit Tag Code (tucked neatly at top inside bay so it never obscures drawers/cubbies) */}
               <text
                 x={rx + rw / 2}
-                y={ry + rh - 2.5}
+                y={boxTopY + 4.4}
                 textAnchor="middle"
-                fontSize={3.2}
+                fontSize={3.1}
                 fontFamily="ui-monospace, monospace"
                 fontWeight={700}
                 fill={isSelected ? '#b45309' : '#78350f'}
+                pointerEvents="none"
               >
                 {el.code}
               </text>

@@ -174,9 +174,10 @@ export function getOpeningWorldSegment(
   const len = getWallLength(wall) || 1;
   const ux = (wall.x2 - wall.x1) / len;
   const uy = (wall.y2 - wall.y1) / len;
-  // Inward normal for clockwise perimeter (North->East->South->West): (-uy, ux)
-  const nx = -uy;
-  const ny = ux;
+  // Clockwise perimeter has inward normal (-uy, ux). Reverse it for outswing doors.
+  const side = opening.type === 'door' && opening.swingDirection.startsWith('out-') ? -1 : 1;
+  const nx = -uy * side;
+  const ny = ux * side;
   return {
     x1: wall.x1 + ux * opening.offset,
     y1: wall.y1 + uy * opening.offset,
@@ -558,18 +559,30 @@ export function projectWallElevation(
     }
   }
 
-  // Build horizontal dimension chains (base runs & overall wall)
+  // Build horizontal dimension chains (primary non-overlapping base runs & overall wall)
   const horizontalDimensions: Array<{ x1: number; x2: number; label?: string; tier: 1 | 2 }> = [];
-  const baseRun = projectedElements
-    .filter((p) => !p.isReturnProfile && p.bottom <= 24 && p.element.category !== 'fixture')
-    .sort((a, b) => a.x - b.x);
+  const baseCandidates = projectedElements
+    .filter(
+      (p) =>
+        !p.isReturnProfile &&
+        p.bottom <= 24 &&
+        p.w >= 3 &&
+        p.element.category !== 'fixture' &&
+        p.element.type !== 'full_mirror'
+    )
+    .sort((a, b) => a.x - b.x || b.w - a.w || b.h - a.h);
 
-  for (const item of baseRun) {
-    horizontalDimensions.push({
-      x1: item.x,
-      x2: item.x + item.w,
-      tier: 1,
+  const acceptedSpans: Array<{ x1: number; x2: number }> = [];
+  for (const item of baseCandidates) {
+    const x1 = item.x;
+    const x2 = item.x + item.w;
+    const overlapsExisting = acceptedSpans.some((s) => {
+      const overlap = Math.min(s.x2, x2) - Math.max(s.x1, x1);
+      return overlap > Math.min(item.w, s.x2 - s.x1) * 0.45;
     });
+    if (overlapsExisting) continue;
+    acceptedSpans.push({ x1, x2 });
+    horizontalDimensions.push({ x1, x2, tier: 1 });
   }
   horizontalDimensions.push({ x1: 0, x2: wallLen, tier: 2 });
 

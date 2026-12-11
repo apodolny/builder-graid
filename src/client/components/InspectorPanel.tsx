@@ -393,6 +393,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 selectedEl.category === 'tall_cabinet' ||
                 selectedEl.category === 'corner_cabinet' ||
                 selectedEl.category === 'island' ||
+                selectedEl.category === 'closet' ||
                 selectedEl.type === 'cooktop' ||
                 selectedEl.type === 'microwave_drawer') && (
                 <div className="space-y-2 pt-1">

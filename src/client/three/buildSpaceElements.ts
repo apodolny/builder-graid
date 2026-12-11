@@ -503,8 +503,8 @@ export function buildClosetElement3D(
     }
 
     if (el.type === 'closet_shoe_tower') {
-      // 7 angled shoe display shelves with heel-stop lip rails
-      const count = 7;
+      // Angled shoe display shelves with heel-stop lip rails (default 7)
+      const count = Math.max(2, Math.min(8, el.interiorConfig?.shelves ?? 7));
       for (let i = 0; i < count; i++) {
         const sy = toeH + 0.55 + ((boxH - 1.1) * i) / (count - 1);
         const shelfGrp = new THREE.Group();
@@ -521,7 +521,7 @@ export function buildClosetElement3D(
     }
 
     if (el.type === 'closet_shelves') {
-      const count = 6;
+      const count = Math.max(1, Math.min(8, el.interiorConfig?.shelves ?? 6));
       for (let i = 1; i <= count; i++) {
         const sy = toeH + (boxH * i) / (count + 1);
         const shelf = makeBox(innerW, 0.06, innerD * 0.94, bank.shelf, bank.edgeLine, false, false);
@@ -553,11 +553,12 @@ export function buildClosetElement3D(
       deck.position.set(0, deckY, innerZ);
       group.add(deck);
 
-      // 3 open sweater shelves above
+      // Open sweater shelves above (default 3, configurable via interiorConfig.shelves)
+      const shelfCount = Math.max(0, Math.min(8, el.interiorConfig?.shelves ?? 3));
       const upperH = toeH + boxH - t - deckY;
-      for (let s = 1; s <= 3; s++) {
+      for (let s = 1; s <= shelfCount; s++) {
         const shelf = makeBox(innerW, 0.06, innerD * 0.92, bank.shelf, bank.edgeLine, false, false);
-        shelf.position.set(0, deckY + (upperH * s) / 4, innerZ);
+        shelf.position.set(0, deckY + (upperH * s) / (shelfCount + 1), innerZ);
         group.add(shelf);
       }
       return true;
