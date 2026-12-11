@@ -1,0 +1,32 @@
+src/client/api.ts
+  h_055fcae68c5c72 171-241
+src/client/components/Kitchen3DView.tsx
+  h_055fcae68c5c72 4-10,14,18,27,62,94,96-97,204-208,211-260,516-520,528-529,531,538,544-558,561-591,607-608,845-849,906-913,932,934,1174-1194,1205,1207-1218,1221,1229,1240,1537-1547
+src/client/components/PhotorealModal.tsx
+  h_055fcae68c5c72 1-487
+src/client/three/buildKitchenScene.ts
+  h_055fcae68c5c72 2,40,590-605,608,611,756-761,764-769,961-963,3148-3187,3190,3197,3204-3205,3210-3212,3219-3220
+src/client/three/buildSpaceElements.ts
+  h_055fcae68c5c72 616-618,635-637,682-684
+src/server/index.ts
+  h_055fcae68c5c72 27-30,32-39,162-244
+src/server/photoreal.ts
+  h_055fcae68c5c72 1-221
+src/shared/photorealPrompt.ts
+  h_055fcae68c5c72 1-132
+tests/builderGraid.test.ts
+  h_055fcae68c5c72 8,810-819,845-855
+tests/kitchen3D.test.ts
+  h_055fcae68c5c72 18,709-760
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9696cc7f3b7ec6e887712e061639c87fff560cf9",
+  "prompts": {},
+  "humans": {
+    "h_055fcae68c5c72": {
+      "author": "Aaron Podolny <apodolny@gmail.com>"
+    }
+  }
+}
